@@ -1,0 +1,65 @@
+package dev.handheldemu
+
+/** Thin wrapper around the C++ emulator core (see core/include/emu/core.h). */
+class NativeCore private constructor(private var handle: Long) : AutoCloseable {
+
+    val width: Int = nativeWidth(handle)
+    val height: Int = nativeHeight(handle)
+    val framesPerSecond: Double = nativeFps(handle)
+    val sampleRate: Int = nativeSampleRate(handle)
+    val systemName: String = nativeSystemName(handle)
+
+    fun runFrame(buttons: Int, pixels: IntArray) = nativeRunFrame(handle, buttons, pixels)
+    fun drainAudio(out: ShortArray): Int = nativeDrainAudio(handle, out)
+    fun reset() = nativeReset(handle)
+
+    var saveRam: ByteArray
+        get() = nativeGetSaveRam(handle)
+        set(value) = nativeSetSaveRam(handle, value)
+
+    override fun close() {
+        if (handle != 0L) {
+            nativeDestroy(handle)
+            handle = 0L
+        }
+    }
+
+    companion object {
+        init {
+            System.loadLibrary("handheldemu")
+        }
+
+        // Button bits, matching emu::Button in core.h.
+        const val A = 1 shl 0
+        const val B = 1 shl 1
+        const val SELECT = 1 shl 2
+        const val START = 1 shl 3
+        const val RIGHT = 1 shl 4
+        const val LEFT = 1 shl 5
+        const val UP = 1 shl 6
+        const val DOWN = 1 shl 7
+        const val R = 1 shl 8
+        const val L = 1 shl 9
+
+        /** Creates a core for the ROM, or throws with a readable message. */
+        fun open(rom: ByteArray, fileName: String): NativeCore {
+            val error = arrayOfNulls<String>(1)
+            val handle = nativeCreate(rom, fileName, error)
+            if (handle == 0L) throw IllegalArgumentException(error[0] ?: "Could not load ROM")
+            return NativeCore(handle)
+        }
+
+        @JvmStatic private external fun nativeCreate(rom: ByteArray, fileName: String, errorOut: Array<String?>): Long
+        @JvmStatic private external fun nativeDestroy(handle: Long)
+        @JvmStatic private external fun nativeWidth(handle: Long): Int
+        @JvmStatic private external fun nativeHeight(handle: Long): Int
+        @JvmStatic private external fun nativeFps(handle: Long): Double
+        @JvmStatic private external fun nativeSampleRate(handle: Long): Int
+        @JvmStatic private external fun nativeSystemName(handle: Long): String
+        @JvmStatic private external fun nativeRunFrame(handle: Long, buttons: Int, pixels: IntArray)
+        @JvmStatic private external fun nativeDrainAudio(handle: Long, out: ShortArray): Int
+        @JvmStatic private external fun nativeGetSaveRam(handle: Long): ByteArray
+        @JvmStatic private external fun nativeSetSaveRam(handle: Long, data: ByteArray)
+        @JvmStatic private external fun nativeReset(handle: Long)
+    }
+}

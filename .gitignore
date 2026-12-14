@@ -1,0 +1,14 @@
+build/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/.cxx/
+android/local.properties
+*.iml
+.idea/
+# Never commit ROMs, BIOS files or saves.
+*.gb
+*.gbc
+*.gba
+*.bin
+*.sav
