@@ -13,7 +13,7 @@ versionCode=1              # whole number, must go up with every update you shar
 versionName=0.1.0          # what players see
 ```
 
-After changing `appName`, run `python3 tools/store-art/make_svgs.py && node tools/store-art/render.js`
+After changing `appName`, run `python3 tools/store-art/make_icon.py && node tools/store-art/render.js`
 to redraw the store graphics in `docs/store/`.
 
 The package id must be unique on Google Play and is usually a domain you own written
