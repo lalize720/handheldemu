@@ -6,11 +6,13 @@
 #include <vector>
 
 #include "emu/core.h"
+#include "emu/rewind.h"
 
 namespace {
 
 struct Session {
     std::unique_ptr<emu::Core> core;
+    std::unique_ptr<emu::Rewinder> rewind;  // null while rewind is off
 };
 
 Session* session(jlong handle) { return reinterpret_cast<Session*>(handle); }
@@ -82,8 +84,26 @@ JNIEXPORT void JNICALL Java_dev_handheldemu_NativeCore_nativeRunFrame(JNIEnv* en
     emu::Core& core = *session(handle)->core;
     core.setButtons(uint32_t(buttons));
     core.runFrame();
+    if (session(handle)->rewind) session(handle)->rewind->onFrame();
     env->SetIntArrayRegion(pixels, 0, core.width() * core.height(),
                            reinterpret_cast<const jint*>(core.framebuffer()));
+}
+
+// Rewind: keep `seconds` of history (0 turns it off and frees the memory).
+JNIEXPORT void JNICALL Java_dev_handheldemu_NativeCore_nativeSetRewind(JNIEnv*, jclass, jlong handle, jdouble seconds) {
+    Session* s = session(handle);
+    if (seconds <= 0) s->rewind.reset();
+    else s->rewind = std::make_unique<emu::Rewinder>(*s->core, seconds);
+}
+
+// Goes back a little and copies the picture from then. False when there is no history left.
+JNIEXPORT jboolean JNICALL Java_dev_handheldemu_NativeCore_nativeRewindStep(JNIEnv* env, jclass, jlong handle,
+                                                                           jintArray pixels) {
+    Session* s = session(handle);
+    if (!s->rewind || !s->rewind->stepBack()) return JNI_FALSE;
+    env->SetIntArrayRegion(pixels, 0, s->core->width() * s->core->height(),
+                           reinterpret_cast<const jint*>(s->core->framebuffer()));
+    return JNI_TRUE;
 }
 
 // Network link play: the cartridge clock follows emulated time from `seconds`.
@@ -140,7 +160,10 @@ JNIEXPORT jbyteArray JNICALL Java_dev_handheldemu_NativeCore_nativeSaveState(JNI
 
 JNIEXPORT jboolean JNICALL Java_dev_handheldemu_NativeCore_nativeLoadState(JNIEnv* env, jclass, jlong handle,
                                                                            jbyteArray data) {
-    return session(handle)->core->loadState(toVector(env, data)) ? JNI_TRUE : JNI_FALSE;
+    Session* s = session(handle);
+    bool ok = s->core->loadState(toVector(env, data));
+    if (ok && s->rewind) s->rewind->clear();  // the history belongs to the old timeline
+    return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 // Optional user-supplied BIOS dump. Returns false if this system cannot use it.
@@ -175,6 +198,7 @@ JNIEXPORT jstring JNICALL Java_dev_handheldemu_NativeCore_nativeCheckCheat(JNIEn
 
 JNIEXPORT void JNICALL Java_dev_handheldemu_NativeCore_nativeReset(JNIEnv*, jclass, jlong handle) {
     session(handle)->core->reset();
+    if (session(handle)->rewind) session(handle)->rewind->clear();
 }
 
 }  // extern "C"

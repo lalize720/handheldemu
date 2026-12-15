@@ -15,7 +15,7 @@ import kotlin.math.min
 
 /**
  * On-screen controls drawn over the game: d-pad, A/B, Start/Select, L/R (GBA)
- * and the SAVE / LOAD / FF / MENU actions. Supports several fingers at once.
+ * and the REW / SAVE / LOAD / FF / MENU actions. Supports several fingers at once.
  *
  * In edit mode the player drags controls to move them and pinches (or uses the
  * Smaller/Bigger buttons) to resize the selected one. Layouts are stored
@@ -34,6 +34,9 @@ class GamepadView(context: Context, private val settings: ControlSettings) : Vie
 
     /** Draws the FF button as lit while fast-forward is on. */
     var fastForwardOn = false
+
+    /** Called with true when REW is pressed and false when it is let go. */
+    var onRewind: (Boolean) -> Unit = {}
         set(value) { field = value; invalidate() }
 
     var editMode = false
@@ -109,10 +112,11 @@ class GamepadView(context: Context, private val settings: ControlSettings) : Vie
         add("start", NativeCore.START, "START", Shape.PILL, 1.6f, 0.55f, w / 2 + unit * 1.0f, sy)
         val ay = if (portrait) h * 0.58f else unit * 0.7f
         val step = unit * 1.5f
-        add("save", ACTION_SAVE, "SAVE", Shape.PILL, 1.3f, 0.5f, w / 2 - step * 1.5f, ay)
-        add("load", ACTION_LOAD, "LOAD", Shape.PILL, 1.3f, 0.5f, w / 2 - step * 0.5f, ay)
-        add("ff", ACTION_FAST_FORWARD, "FF", Shape.PILL, 1.3f, 0.5f, w / 2 + step * 0.5f, ay)
-        add("menu", ACTION_MENU, "MENU", Shape.PILL, 1.3f, 0.5f, w / 2 + step * 1.5f, ay)
+        add("rewind", ACTION_REWIND, "REW", Shape.PILL, 1.3f, 0.5f, w / 2 - step * 2f, ay)
+        add("save", ACTION_SAVE, "SAVE", Shape.PILL, 1.3f, 0.5f, w / 2 - step * 1f, ay)
+        add("load", ACTION_LOAD, "LOAD", Shape.PILL, 1.3f, 0.5f, w / 2, ay)
+        add("ff", ACTION_FAST_FORWARD, "FF", Shape.PILL, 1.3f, 0.5f, w / 2 + step * 1f, ay)
+        add("menu", ACTION_MENU, "MENU", Shape.PILL, 1.3f, 0.5f, w / 2 + step * 2f, ay)
         if (showShoulders) {
             val ly = if (portrait) baseY - unit * 2.8f else unit * 0.8f
             add("l", NativeCore.L, "L", Shape.PILL, 2.2f, 0.55f, unit * 0.4f + unit * 1.1f, ly)
@@ -201,6 +205,7 @@ class GamepadView(context: Context, private val settings: ControlSettings) : Vie
             if (pressed != 0) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             val gameBits = mask and GAME_BUTTONS
             if (gameBits != touchButtons and GAME_BUTTONS) onButtonsChanged(gameBits)
+            if ((mask xor touchButtons) and ACTION_REWIND != 0) onRewind(mask and ACTION_REWIND != 0)
             touchButtons = mask
             for (a in listOf(ACTION_SAVE, ACTION_LOAD, ACTION_FAST_FORWARD, ACTION_MENU)) {
                 if (pressed and a != 0) onAction(a)
@@ -277,5 +282,7 @@ class GamepadView(context: Context, private val settings: ControlSettings) : Vie
         const val ACTION_LOAD = 1 shl 17
         const val ACTION_FAST_FORWARD = 1 shl 18
         const val ACTION_MENU = 1 shl 19
+        /** Held, not tapped: the game runs backwards while it is down. */
+        const val ACTION_REWIND = 1 shl 20
     }
 }

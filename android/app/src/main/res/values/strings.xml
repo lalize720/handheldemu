@@ -20,4 +20,6 @@
     <string name="cheats_empty">No cheats for this game yet. Tap Add cheat and type or paste a code. Cheats are saved for each game.</string>
     <string name="cheats_formats_gba">Works with: CodeBreaker / GameShark SP (12 digits, like 82025BC4 0063), GameShark v1/v2 and Action Replay v3 (16 digits, like 3D460A3F 21E23BF6), and raw codes (02025BC4:0063). Master or enable codes can be included; they are skipped.</string>
     <string name="cheats_formats_gb">Works with: GameShark (8 digits, like 010138CD) and Game Genie (like 00A-17B-C49 or 00A-17B).</string>
+    <string name="rewind_linked">Rewind is off while games are linked.</string>
+    <string name="rewind_off">Rewind is off. Turn it on in the MENU.</string>
 </resources>

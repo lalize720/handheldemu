@@ -7,6 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_library(emucore STATIC
     src/common/core_factory.cpp
     src/common/cheats.cpp
+    src/common/rewind.cpp
     src/gb/apu.cpp
     src/gb/cartridge.cpp
     src/gb/cpu.cpp

@@ -19,6 +19,7 @@ class ControllerSetup(
         "A" to NativeCore.A, "B" to NativeCore.B, "Select" to NativeCore.SELECT, "Start" to NativeCore.START,
         "Up" to NativeCore.UP, "Down" to NativeCore.DOWN, "Left" to NativeCore.LEFT, "Right" to NativeCore.RIGHT,
         "L" to NativeCore.L, "R" to NativeCore.R, "Fast-forward (hold)" to GamepadView.ACTION_FAST_FORWARD,
+        "Rewind (hold)" to GamepadView.ACTION_REWIND,
     )
 
     fun start(lastDevice: InputDevice?) {

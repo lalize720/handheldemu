@@ -25,3 +25,7 @@ target_link_libraries(emu_state_test PRIVATE emucore)
 # Cheat codes: decoding and applying (GB GameShark/Game Genie, GBA formats): ./build/emu_cheat_test
 add_executable(emu_cheat_test tools/tests/cheat_test.cpp)
 target_link_libraries(emu_cheat_test PRIVATE emucore)
+
+# Rewind: ./build/emu_rewind_test <rom> [<rom> ...]
+add_executable(emu_rewind_test tools/tests/rewind_test.cpp)
+target_link_libraries(emu_rewind_test PRIVATE emucore)
