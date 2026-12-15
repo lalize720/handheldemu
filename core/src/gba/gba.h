@@ -15,6 +15,7 @@ class Gba;
 // ---------------------------------------------------------------- ARM7TDMI CPU
 class Arm7 {
 public:
+    void serialize(StateIO& s);
     explicit Arm7(Gba& bus) : bus_(bus) {}
     void reset(bool skipBios);
     // Executes one instruction (or handles an IRQ). Returns cycles used.
@@ -70,6 +71,7 @@ private:
 // ---------------------------------------------------------------- Save memory
 class Backup {
 public:
+    void serialize(StateIO& s);
     enum class Type { None, Sram, Flash64, Flash128, Eeprom };
     void detect(const std::vector<uint8_t>& rom);
     Type type() const { return type_; }
@@ -100,6 +102,7 @@ private:
 // 0x080000C4-0x080000C9 (Pokemon Ruby/Sapphire/Emerald and a few others).
 class Rtc {
 public:
+    void serialize(StateIO& s);
     void detect(const std::vector<uint8_t>& rom);
     bool present() const { return present_; }
     // GPIO registers, offsets 0xC4 (data), 0xC6 (direction), 0xC8 (control).
@@ -128,6 +131,7 @@ private:
 // ---------------------------------------------------------------- PPU
 class Ppu {
 public:
+    void serialize(StateIO& s);
     explicit Ppu(Gba& gba) : gba_(gba) {}
     void reset();
     void renderLine(int line);
@@ -161,6 +165,7 @@ private:
 // ---------------------------------------------------------------- APU
 class Apu {
 public:
+    void serialize(StateIO& s);
     explicit Apu(Gba& gba) : gba_(gba) {}
     void reset();
     void tick(int cycles);
@@ -202,6 +207,8 @@ public:
     std::vector<uint8_t> saveRam() const override;
     void loadSaveRam(const std::vector<uint8_t>& data) override;
     double framesPerSecond() const override { return 16777216.0 / 280896.0; }
+    std::vector<uint8_t> saveState() override;
+    bool loadState(const std::vector<uint8_t>& data) override;
 
     // Bus (used by the CPU and DMA). `cycles` accumulates wait states.
     uint32_t read32(uint32_t addr, bool seq = false);
@@ -236,6 +243,8 @@ private:
     Ppu ppu_;
     Apu apu_;
     Backup backup_;
+    uint32_t romId_ = 0;
+    void serialize(StateIO& s);
     Rtc rtc_;
     bool loaded_ = false, realBios_ = false;
     std::vector<uint8_t> rom_;

@@ -13,6 +13,12 @@ class NativeCore private constructor(private var handle: Long) : AutoCloseable {
     fun drainAudio(out: ShortArray): Int = nativeDrainAudio(handle, out)
     fun reset() = nativeReset(handle)
 
+    /** Snapshot of the whole machine. Call only from the emulator thread. */
+    fun saveState(): ByteArray = nativeSaveState(handle)
+
+    /** Restores a snapshot; false if it belongs to another game or version. */
+    fun loadState(data: ByteArray): Boolean = nativeLoadState(handle, data)
+
     /** Uses a BIOS dump the player supplied. Returns false if it doesn't fit this system. */
     fun loadBios(data: ByteArray): Boolean = nativeLoadBios(handle, data)
 
@@ -64,6 +70,8 @@ class NativeCore private constructor(private var handle: Long) : AutoCloseable {
         @JvmStatic private external fun nativeGetSaveRam(handle: Long): ByteArray
         @JvmStatic private external fun nativeSetSaveRam(handle: Long, data: ByteArray)
         @JvmStatic private external fun nativeReset(handle: Long)
+        @JvmStatic private external fun nativeSaveState(handle: Long): ByteArray
+        @JvmStatic private external fun nativeLoadState(handle: Long, data: ByteArray): Boolean
         @JvmStatic private external fun nativeLoadBios(handle: Long, data: ByteArray): Boolean
     }
 }

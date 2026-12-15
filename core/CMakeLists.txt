@@ -11,6 +11,7 @@ add_library(emucore STATIC
     src/gb/cpu.cpp
     src/gb/gameboy.cpp
     src/gb/ppu.cpp
+    src/gb/state.cpp
     src/gba/apu.cpp
     src/gba/arm7.cpp
     src/gba/backup.cpp
@@ -18,6 +19,7 @@ add_library(emucore STATIC
     src/gba/hle_bios.cpp
     src/gba/ppu.cpp
     src/gba/rtc.cpp
+    src/gba/state.cpp
 )
 target_include_directories(emucore PUBLIC include)
 if(NOT MSVC)

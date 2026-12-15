@@ -1,6 +1,7 @@
 package dev.handheldemu
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
@@ -20,6 +21,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 import kotlin.math.min
 
 /**
@@ -137,6 +140,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             stopGame()
             core = newCore
             romName = name
+            currentSlot = 1
             saveFile().takeIf { it.exists() }?.let { newCore.saveRam = it.readBytes() }
             showGameScreen(newCore)
         } catch (e: Exception) {
@@ -159,6 +163,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val pad = GamepadView(this).apply {
             showShoulders = core.systemName.contains("Advance")
             onButtonsChanged = { touchButtons = it }
+            onAction = { action ->
+                when (action) {
+                    GamepadView.ACTION_SAVE -> showSlotPicker(save = true)
+                    GamepadView.ACTION_LOAD -> showSlotPicker(save = false)
+                    GamepadView.ACTION_FAST_FORWARD -> setFastForward(thread?.fastForward != true)
+                }
+            }
         }
         root.addView(sv, FrameLayout.LayoutParams(-1, -1))
         root.addView(pad, FrameLayout.LayoutParams(-1, -1))
@@ -200,7 +211,60 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private fun startGame() {
         val c = core ?: return
         if (!surfaceReady || thread != null) return
-        thread = EmulatorThread(c, surface!!.holder, { touchButtons or keyButtons }, ::screenArea).also { it.start() }
+        thread = EmulatorThread(c, surface!!.holder, { touchButtons or keyButtons }, ::screenArea) { message ->
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        }.also { it.start() }
+        gamepad?.fastForwardOn = false
+    }
+
+    private fun setFastForward(on: Boolean) {
+        thread?.fastForward = on
+        gamepad?.fastForwardOn = on
+    }
+
+    // ------------------------------------------------------------ save-state slots
+
+    /** Slot used by the keyboard shortcuts: the one picked most recently. */
+    private var currentSlot = 1
+
+    private fun stateFile(slot: Int): File {
+        val dir = File(filesDir, "states")
+        val file = File(dir, "$romName.slot$slot.state")
+        // States made before slots existed become slot 1.
+        val legacy = File(dir, "$romName.state")
+        if (slot == 1 && !file.exists() && legacy.exists()) legacy.renameTo(file)
+        return file
+    }
+
+    private fun saveToSlot(slot: Int) {
+        currentSlot = slot
+        thread?.requestSaveState(stateFile(slot), "slot $slot")
+    }
+
+    private fun loadFromSlot(slot: Int) {
+        currentSlot = slot
+        thread?.requestLoadState(stateFile(slot), "slot $slot")
+    }
+
+    /** Pauses the game and lists the slots with the time each was saved. */
+    private fun showSlotPicker(save: Boolean) {
+        val t = thread ?: return
+        t.paused = true
+        val format = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+        val labels = (1..STATE_SLOTS).map { slot ->
+            val file = stateFile(slot)
+            val detail = if (file.exists()) format.format(Date(file.lastModified())) else "empty"
+            val marker = if (slot == currentSlot) "  ●" else ""
+            "Slot $slot   $detail$marker"
+        }
+        AlertDialog.Builder(this)
+            .setTitle(if (save) "Save state to…" else "Load state from…")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (save) saveToSlot(which + 1) else loadFromSlot(which + 1)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener { t.paused = false }
+            .show()
     }
 
     private fun stopThread() {
@@ -271,6 +335,20 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (core != null) {
+            when (keyCode) {
+                // Hold R2 (controller) or Space (keyboard) to fast-forward.
+                KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_SPACE -> { setFastForward(true); return true }
+                // F2 / F4 quick-save and quick-load the current slot; 1-5 on a keyboard pick the slot.
+                KeyEvent.KEYCODE_F2 -> { if (event.repeatCount == 0) saveToSlot(currentSlot); return true }
+                KeyEvent.KEYCODE_F4 -> { if (event.repeatCount == 0) loadFromSlot(currentSlot); return true }
+                in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_5 -> {
+                    currentSlot = keyCode - KeyEvent.KEYCODE_1 + 1
+                    Toast.makeText(this, "Slot $currentSlot selected", Toast.LENGTH_SHORT).show()
+                    return true
+                }
+            }
+        }
         val m = keyMask(keyCode)
         if (core == null || m == 0) return super.onKeyDown(keyCode, event)
         keyButtons = keyButtons or m
@@ -279,6 +357,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (core != null && (keyCode == KeyEvent.KEYCODE_BUTTON_R2 || keyCode == KeyEvent.KEYCODE_SPACE)) {
+            setFastForward(false)
+            return true
+        }
         val m = keyMask(keyCode)
         if (core == null || m == 0) return super.onKeyUp(keyCode, event)
         keyButtons = keyButtons and m.inv()
@@ -288,5 +370,6 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     companion object {
         private const val REQUEST_ROM = 1
         private const val REQUEST_BIOS = 2
+        private const val STATE_SLOTS = 5
     }
 }

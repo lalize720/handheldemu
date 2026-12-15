@@ -55,6 +55,7 @@ bool Gba::loadRom(const std::vector<uint8_t>& rom) {
         return false;
     }
     rom_ = rom;
+    romId_ = romFingerprint(rom);
     backup_.detect(rom_);
     rtc_.detect(rom_);
     loaded_ = true;

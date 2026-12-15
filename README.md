@@ -17,6 +17,9 @@ Blargg `cpu_instrs` (all 11), `instr_timing`, `mem_timing`, `mem_timing-2`, `hal
 `interrupt_time` pass. `dmg-acid2` and `cgb-acid2` render correctly.
 Sound has not been accuracy-tested yet.
 
+Save states are checked by `build/emu_state_test <roms...>`: it saves mid-game, restores
+into a fresh core and verifies that video and audio continue identically.
+
 GBA (jsmolka `gba-tests`, run with `tools/run_gba_tests.sh`): `arm`, `thumb`, `memory`,
 `bios`, `save/*` and `unsafe` pass, and DenSinH's `FuzzARM` finishes with no failures.
 `nes` (a CPU pipeline quirk used by the "Classic NES Series" carts) fails.
@@ -66,10 +69,13 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
 - Game screen with on-screen d-pad, A, B, Start, Select (L/R for GBA).
 - Physical controllers and keyboards work (arrows, Z/X, Enter, Backspace, A/S).
 - Battery saves are written to app storage when the game is paused or closed.
+- Save states: SAVE / LOAD open a list of 5 slots per game with the time each was saved.
+  On a keyboard, F2 / F4 quick-save and quick-load the current slot and 1-5 pick the slot.
+- Fast-forward: the FF button toggles 4x speed; hold R2 on a controller or Space on a keyboard.
 
 ## Roadmap
 
 1. Try it on real devices, fix bugs found with homebrew games.
-2. Save states, fast forward, settings screen (scaling, controls layout, colour palette).
+2. Settings screen (scaling, controls layout, colour palette).
 3. GBA polish: mosaic, the remaining pipeline quirk, speed tuning on older phones.
 4. Optional: rewind, link cable, cheats, a desktop front end.
