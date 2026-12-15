@@ -29,8 +29,8 @@ import java.util.Date
 import kotlin.math.min
 
 /**
- * Single-activity app: a start screen with a ROM picker, then the game screen.
- * ROMs are opened through the system file picker; nothing is bundled.
+ * Single-activity app: the game library (start screen), then the game screen.
+ * ROMs come from folders or files the player picks through the system picker; nothing is bundled.
  */
 class MainActivity : Activity(), SurfaceHolder.Callback {
 
@@ -51,49 +51,159 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     // ------------------------------------------------------------ start screen
 
+    private val library by lazy { Library(this) }
+    private var libraryScreen: LibraryScreen? = null
+    private var scanning = false
+
     private fun showStartScreen() {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(64, 64, 64, 64)
-            setBackgroundColor(Color.rgb(0x1B, 0x22, 0x36))
-        }
-        layout.addView(TextView(this).apply {
-            text = getString(R.string.app_name)
-            textSize = 32f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-        })
-        layout.addView(TextView(this).apply {
-            text = getString(R.string.intro)
-            textSize = 16f
-            setTextColor(Color.LTGRAY)
-            gravity = Gravity.CENTER
-            setPadding(0, 32, 0, 48)
-        })
-        layout.addView(Button(this).apply {
-            text = getString(R.string.open_rom)
-            setOnClickListener { pickRom() }
-        })
-        layout.addView(Button(this).apply {
-            text = if (biosFile().exists()) getString(R.string.remove_bios) else getString(R.string.add_bios)
-            setOnClickListener {
-                if (biosFile().exists()) {
-                    biosFile().delete()
-                    showStartScreen()
-                } else {
-                    pickFile(REQUEST_BIOS)
+        val screen = LibraryScreen(
+            this, library,
+            onPlay = { playGame(it) },
+            onLongPress = { showGameOptions(it) },
+            onAddFolder = { pickFolder() },
+            onOpenFile = { pickRom() },
+            onMore = { showLibraryMenu() },
+        )
+        libraryScreen = screen
+        title = getString(R.string.app_name)
+        setContentView(screen.build())
+        rescanLibrary(quiet = true)
+    }
+
+    /** Rescans the games folders on a background thread and refreshes the list. */
+    private fun rescanLibrary(quiet: Boolean) {
+        if (library.folders.isEmpty() || scanning) return
+        scanning = true
+        libraryScreen?.setScanning(true)
+        Thread {
+            val found = try { library.rescan() } catch (e: Exception) { -1 }
+            runOnUiThread {
+                scanning = false
+                libraryScreen?.setScanning(false)
+                libraryScreen?.refresh()
+                if (!quiet) {
+                    val msg = if (found < 0) "Could not read the games folder" else "Found $found games"
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                 }
             }
-        })
-        layout.addView(TextView(this).apply {
-            text = getString(R.string.bios_note)
-            textSize = 12f
-            setTextColor(Color.GRAY)
-            gravity = Gravity.CENTER
-            setPadding(0, 16, 0, 0)
-        })
-        setContentView(layout)
+        }.start()
+    }
+
+    private fun pickFolder() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQUEST_FOLDER)
+    }
+
+    private fun playGame(game: Game) {
+        val uri = Uri.parse(game.uri)
+        val bytes = try {
+            contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (e: Exception) { null }
+        if (bytes == null) {
+            AlertDialog.Builder(this)
+                .setTitle(game.title)
+                .setMessage(getString(R.string.game_missing))
+                .setPositiveButton("Remove from list") { _, _ -> library.remove(game.uri); libraryScreen?.refresh() }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+        library.markPlayed(game.uri)
+        startRom(bytes, game.fileName)
+    }
+
+    private fun showGameOptions(game: Game) {
+        val hasSave = saveFileFor(game.fileName).exists()
+        val states = stateFilesFor(game.fileName)
+        val items = mutableListOf("Play", "Remove from list")
+        if (hasSave || states.isNotEmpty()) items.add("Delete save data…")
+        AlertDialog.Builder(this)
+            .setTitle(game.title)
+            .setItems(items.toTypedArray()) { _, which ->
+                when (items[which]) {
+                    "Play" -> playGame(game)
+                    "Remove from list" -> {
+                        library.remove(game.uri)
+                        libraryScreen?.refresh()
+                        if (library.folders.isNotEmpty())
+                            Toast.makeText(this, getString(R.string.removed_note), Toast.LENGTH_LONG).show()
+                    }
+                    else -> confirmDeleteSaves(game, hasSave, states)
+                }
+            }
+            .show()
+    }
+
+    private fun confirmDeleteSaves(game: Game, hasSave: Boolean, states: List<File>) {
+        val what = buildList {
+            if (hasSave) add("the in-game save")
+            if (states.isNotEmpty()) add("${states.size} save state" + if (states.size > 1) "s" else "")
+        }.joinToString(" and ")
+        AlertDialog.Builder(this)
+            .setTitle("Delete save data?")
+            .setMessage("This deletes $what for ${game.title}. It can't be undone.")
+            .setPositiveButton("Delete") { _, _ ->
+                saveFileFor(game.fileName).delete()
+                states.forEach { it.delete() }
+                Toast.makeText(this, "Save data deleted", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showLibraryMenu() {
+        val bios = if (biosFile().exists()) getString(R.string.remove_bios) else getString(R.string.add_bios)
+        val items = mutableListOf("Rescan games folders", "Games folders…", bios, "About")
+        AlertDialog.Builder(this)
+            .setItems(items.toTypedArray()) { _, which ->
+                when (which) {
+                    0 -> if (library.folders.isEmpty()) pickFolder() else rescanLibrary(quiet = false)
+                    1 -> showFolders()
+                    2 -> if (biosFile().exists()) {
+                        biosFile().delete()
+                        Toast.makeText(this, "GBA BIOS removed", Toast.LENGTH_SHORT).show()
+                    } else {
+                        AlertDialog.Builder(this)
+                            .setMessage(getString(R.string.bios_note))
+                            .setPositiveButton("Choose file") { _, _ -> pickFile(REQUEST_BIOS) }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    }
+                    3 -> AlertDialog.Builder(this).setTitle(getString(R.string.app_name))
+                        .setMessage(getString(R.string.intro)).setPositiveButton("OK", null).show()
+                }
+            }
+            .show()
+    }
+
+    private fun showFolders() {
+        val folders = library.folders.toList()
+        val names = folders.map { folderLabel(it) }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Games folders")
+            .setItems(if (names.isEmpty()) arrayOf("No folders yet") else names) { _, which ->
+                if (folders.isEmpty()) return@setItems
+                AlertDialog.Builder(this)
+                    .setMessage("Stop using ${names[which]}? Its games leave the list; your saves are kept.")
+                    .setPositiveButton("Remove") { _, _ ->
+                        library.removeFolder(folders[which])
+                        libraryScreen?.refresh()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+            .setPositiveButton("Add folder") { _, _ -> pickFolder() }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    /** "primary:Games/GBA" style tree ids become "Games/GBA". */
+    private fun folderLabel(uri: String): String {
+        val id = try { android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(uri)) } catch (e: Exception) { uri }
+        return id.substringAfter(':').ifEmpty { "Phone storage" }
     }
 
     private fun pickRom() = pickFile(REQUEST_ROM)
@@ -116,6 +226,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         when (requestCode) {
             REQUEST_ROM -> openRom(uri)
             REQUEST_BIOS -> importBios(uri)
+            REQUEST_FOLDER -> {
+                library.addFolder(uri)
+                rescanLibrary(quiet = false)
+            }
         }
     }
 
@@ -129,14 +243,26 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
         biosFile().writeBytes(bytes)
         Toast.makeText(this, getString(R.string.bios_ok), Toast.LENGTH_SHORT).show()
-        showStartScreen()
     }
 
+    /** A file chosen with the single-file picker: add it to the library, then play it. */
     private fun openRom(uri: Uri) {
+        val name = displayName(uri)
+        val bytes = try {
+            contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (e: Exception) { null }
+        if (bytes == null) {
+            Toast.makeText(this, "Could not read the file", Toast.LENGTH_LONG).show()
+            return
+        }
+        val header = bytes.copyOf(min(bytes.size, Library.HEADER_BYTES))
+        library.addFile(uri, name, header, bytes.size.toLong())
+        library.markPlayed(uri.toString())
+        startRom(bytes, name)
+    }
+
+    private fun startRom(bytes: ByteArray, name: String) {
         try {
-            val name = displayName(uri)
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: throw IllegalArgumentException("Could not read the file")
             val newCore = NativeCore.open(bytes, name)
             // A GBA BIOS dump is optional; without one the built-in replacement is used.
             if (newCore.systemName.contains("Advance") && biosFile().exists()) newCore.loadBios(biosFile().readBytes())
@@ -291,7 +417,14 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         core = null
     }
 
-    private fun saveFile(): File = File(File(filesDir, "saves").apply { mkdirs() }, "$romName.sav")
+    private fun saveFile(): File = saveFileFor(romName)
+
+    private fun saveFileFor(name: String): File = File(File(filesDir, "saves").apply { mkdirs() }, "$name.sav")
+
+    private fun stateFilesFor(name: String): List<File> =
+        File(filesDir, "states").listFiles()?.filter {
+            it.name == "$name.state" || (it.name.startsWith("$name.slot") && it.name.endsWith(".state"))
+        } ?: emptyList()
 
     private fun writeSave() {
         val c = core ?: return
@@ -490,6 +623,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     companion object {
         private const val REQUEST_ROM = 1
         private const val REQUEST_BIOS = 2
+        private const val REQUEST_FOLDER = 3
         private const val STATE_SLOTS = 5
         private const val STICK_DEAD_ZONE = 0.5f
     }

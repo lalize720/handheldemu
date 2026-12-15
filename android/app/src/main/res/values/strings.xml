@@ -7,4 +7,7 @@
     <string name="bios_note">GBA games run without a BIOS. If you dumped the BIOS from your own console, adding it can help a few games.</string>
     <string name="bios_bad">That is not a GBA BIOS file (it must be exactly 16 KB)</string>
     <string name="bios_ok">GBA BIOS added</string>
+    <string name="library_empty">No games yet.\n\nTap \"Add games folder\" and pick the folder where you keep your .gb, .gbc and .gba files. New games in that folder show up automatically.\n\nNo games or BIOS files are included.</string>
+    <string name="game_missing">This game file can\'t be opened any more. It may have been moved or deleted.</string>
+    <string name="removed_note">If the game is still in a games folder, it comes back on the next rescan.</string>
 </resources>

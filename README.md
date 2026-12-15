@@ -65,7 +65,10 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
 
 ## Android app
 
-- Start screen with an "Open ROM" button (system file picker, any folder).
+- Game library start screen: pick a games folder once and every .gb/.gbc/.gba file in it (and its
+  subfolders) is listed with a GB/GBC/GBA badge, recently played first, with search. New files show
+  up automatically. Long-press a game to remove it from the list or delete its save data.
+  "Open one file" still opens a single ROM from anywhere (it is added to the list too).
 - Game screen with on-screen d-pad, A, B, Start, Select (L/R for GBA).
 - MENU button: move and resize the on-screen buttons (drag, pinch, or Smaller/Bigger; separate
   portrait and landscape layouts), change their opacity, hide them while a controller is in use,
@@ -79,6 +82,6 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
 ## Roadmap
 
 1. Try it on real devices, fix bugs found with homebrew games.
-2. Settings screen (scaling, controls layout, colour palette).
+2. Screen options (scaling, filters, colour correction).
 3. GBA polish: mosaic, the remaining pipeline quirk, speed tuning on older phones.
 4. Optional: rewind, link cable, cheats, a desktop front end.
