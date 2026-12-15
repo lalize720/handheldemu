@@ -140,7 +140,10 @@ private:
 class Apu {
 public:
     void serialize(StateIO& s);
-    void reset();
+    void serializeQuirks(StateIO& s);
+    // cgb selects the Color/GBA behaviour of the hardware quirks (length counters
+    // on power-off, wave RAM access while the wave channel plays).
+    void reset(bool cgb = true);
     void tick(int cpuCycles);  // at 4.194304 MHz (normal speed) clock
     uint8_t read(uint16_t addr) const;
     void write(uint16_t addr, uint8_t v);
@@ -170,16 +173,28 @@ private:
         int wavePos = 0, waveVolume = 0;
     };
     std::array<Channel, 4> ch_{};
+    // State added after save-state version 1, kept apart so old states still load.
+    struct Quirks {
+        bool cgb = true;
+        bool negateUsed = false;   // ch1 sweep did a subtraction since the last trigger
+        uint8_t waveSample = 0;    // ch3 sample buffer (last nibble read from wave RAM)
+        int waveSinceRead = 1000;  // cycles since ch3 last read wave RAM
+    } quirks_;
     std::array<uint8_t, 0x30> regs_{};  // FF10-FF3F raw
     bool power_ = false;
     int seqStep_ = 0;
     double sampleAcc_ = 0;
     double capL_ = 0, capR_ = 0;  // high-pass filter state
+    // Output is averaged over each 48 kHz sample period instead of point-sampled,
+    // which removes most aliasing from high-pitched square waves.
+    int64_t accL_ = 0, accR_ = 0;
+    int accCycles_ = 0;
     bool buffered_ = true;
     std::vector<int16_t> buffer_;
 
-    void trigger(int n);
+    void trigger(int n, bool nextStepSkipsLength);
     int sweepCalc();
+    bool waveRamAccessible() const;
     int sample(int n) const;
 };
 

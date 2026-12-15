@@ -10,6 +10,10 @@ target_link_libraries(emu_headless PRIVATE emucore)
 add_executable(emu_rtc_test tools/tests/rtc_test.cpp)
 target_link_libraries(emu_rtc_test PRIVATE emucore)
 
+# Sound output filtering test: ./build/emu_apu_test
+add_executable(emu_apu_test tools/tests/apu_test.cpp)
+target_link_libraries(emu_apu_test PRIVATE emucore)
+
 # Save-state round trip test: ./build/emu_state_test <roms...>
 add_executable(emu_state_test tools/tests/state_test.cpp)
 target_link_libraries(emu_state_test PRIVATE emucore)

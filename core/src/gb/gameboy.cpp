@@ -18,7 +18,7 @@ void GameBoy::reset() {
     cgbMode_ = cart_.cgbFlag() && !forceDmg_;
     cpu_.reset(cgbMode_);
     ppu_.reset(cgbMode_);
-    apu_.reset();
+    apu_.reset(cgbMode_);
     wram_.fill(0);
     hram_.fill(0);
     wramBank_ = 1;

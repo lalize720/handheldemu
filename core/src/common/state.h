@@ -21,6 +21,11 @@ public:
     void fail() { ok_ = false; }
     std::vector<uint8_t>& data() { return out_; }
 
+    // Format version of the state being read or written. Fields added in later
+    // versions are only read when the state is new enough.
+    uint32_t version() const { return version_; }
+    void setVersion(uint32_t v) { version_ = v; }
+
     void raw(void* p, size_t n) {
         if (!loading_) {
             const uint8_t* b = static_cast<const uint8_t*>(p);
@@ -66,6 +71,7 @@ public:
 private:
     bool loading_ = false;
     bool ok_ = true;
+    uint32_t version_ = 0;
     const std::vector<uint8_t>* in_ = nullptr;
     size_t pos_ = 0;
     std::vector<uint8_t> out_;
