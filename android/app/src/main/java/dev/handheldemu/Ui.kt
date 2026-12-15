@@ -75,14 +75,27 @@ object Ui {
         }
 
     /** A square-ish tile with an icon line and a label, used in rows of quick actions. */
-    fun tile(activity: Activity, icon: String, label: String, onClick: () -> Unit) =
+    /**
+     * A vector icon from res/drawable tinted [color]. Icons are drawings, not text symbols,
+     * because some phones' fonts lack symbols like ⏻ and show an empty box instead.
+     */
+    fun icon(activity: Activity, res: Int, color: Int) = ImageView(activity).apply {
+        setImageResource(res)
+        imageTintList = android.content.res.ColorStateList.valueOf(color)
+        scaleType = ImageView.ScaleType.FIT_CENTER
+    }
+
+    fun tile(activity: Activity, icon: Int, label: String, onClick: () -> Unit) =
         LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             val p = dp(activity, 10f)
             setPadding(dp(activity, 4f), p, dp(activity, 4f), p)
             background = rounded(CARD, dp(activity, 14f).toFloat(), LINE, dp(activity, 1f))
-            addView(text(activity, icon, 20f).apply { gravity = Gravity.CENTER })
+            addView(icon(activity, icon, TEXT), LinearLayout.LayoutParams(dp(activity, 24f), dp(activity, 24f)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(activity, 5f)
+            })
             addView(text(activity, label, 12f, LAVENDER).apply { gravity = Gravity.CENTER })
             minimumHeight = dp(activity, 72f)
             contentDescription = label.replace('\n', ' ')
@@ -101,14 +114,14 @@ object Ui {
     }
 
     /** A list row: icon, label, optional value on the right. */
-    fun listRow(activity: Activity, icon: String, label: String, value: String = "", color: Int = TEXT, onClick: () -> Unit) =
+    fun listRow(activity: Activity, icon: Int, label: String, value: String = "", color: Int = TEXT, onClick: () -> Unit) =
         LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             val p = dp(activity, 12f)
             setPadding(dp(activity, 4f), p, dp(activity, 4f), p)
-            addView(text(activity, icon, 16f, if (color == TEXT) LAVENDER else color).apply { gravity = Gravity.CENTER },
-                LinearLayout.LayoutParams(dp(activity, 28f), ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(icon(activity, icon, if (color == TEXT) LAVENDER else color),
+                LinearLayout.LayoutParams(dp(activity, 22f), dp(activity, 22f)).apply { leftMargin = dp(activity, 3f); rightMargin = dp(activity, 3f) })
             addView(text(activity, label, 15f, color).apply { setPadding(dp(activity, 10f), 0, 0, 0) },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (value.isNotEmpty()) addView(text(activity, value, 13f, DIM).apply { maxWidth = dp(activity, 160f) })
@@ -119,6 +132,7 @@ object Ui {
 
     fun divider(activity: Activity) = View(activity).apply {
         setBackgroundColor(LINE)
+        minimumHeight = dp(activity, 1f)  // Sheet.add gives views wrap_content height
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1f))
     }
 
