@@ -22,6 +22,7 @@ class EmulatorThread(
     private val holder: SurfaceHolder,
     private val buttons: () -> Int,
     private val screenArea: (Int, Int) -> Rect,
+    private val screen: ScreenSettings,
     private val onMessage: (String) -> Unit,
 ) : Thread("emulator") {
 
@@ -41,8 +42,15 @@ class EmulatorThread(
     fun requestLoadState(file: File, label: String) { pendingLoad = file to label }
 
     private val pixels = IntArray(core.width * core.height)
+    private val shown = IntArray(core.width * core.height)
+
+    /** Asks for the last frame to be drawn again (e.g. after screen options change while paused). */
+    @Volatile var redrawRequested = false
     private val bitmap = Bitmap.createBitmap(core.width, core.height, Bitmap.Config.ARGB_8888)
-    private val paint = Paint().apply { isFilterBitmap = false }
+    private val paint = Paint()
+    private val gridPaint = Paint().apply { color = 0x000000; alpha = 70 }
+    private val colors = ColorProcessor()
+    private val systemName = core.systemName
     private val audioBuffer = ShortArray(8192)
 
     fun shutdown() {
@@ -59,6 +67,7 @@ class EmulatorThread(
         try {
             while (running) {
                 if (paused) {
+                    if (redrawRequested) { redrawRequested = false; draw() }
                     sleep(16)
                     next = System.nanoTime()
                     continue
@@ -114,13 +123,38 @@ class EmulatorThread(
     }
 
     private fun draw() {
-        bitmap.setPixels(pixels, 0, core.width, 0, 0, core.width, core.height)
+        colors.configure(systemName, screen)
+        colors.process(pixels, shown)
+        bitmap.setPixels(shown, 0, core.width, 0, 0, core.width, core.height)
+        val filter = screen.filter
         val canvas: Canvas = holder.lockCanvas() ?: return
         try {
             canvas.drawColor(Color.BLACK)
-            canvas.drawBitmap(bitmap, null, screenArea(canvas.width, canvas.height), paint)
+            val dst = screenArea(canvas.width, canvas.height)
+            paint.isFilterBitmap = filter == ScreenFilter.SMOOTH
+            canvas.drawBitmap(bitmap, null, dst, paint)
+            if (filter == ScreenFilter.LCD_GRID || filter == ScreenFilter.SCANLINES) drawLines(canvas, dst, filter)
         } finally {
             holder.unlockCanvasAndPost(canvas)
+        }
+    }
+
+    /** Dark lines between the game's pixels: rows only for scanlines, rows and columns for LCD grid. */
+    private fun drawLines(canvas: Canvas, dst: Rect, filter: ScreenFilter) {
+        val sy = dst.height().toFloat() / core.height
+        val sx = dst.width().toFloat() / core.width
+        if (sy < 3f) return  // too small to see; would only darken the picture
+        val thick = maxOf(1f, sy / 4f)
+        for (y in 1..core.height) {
+            val py = dst.top + y * sy
+            canvas.drawRect(dst.left.toFloat(), py - thick, dst.right.toFloat(), py, gridPaint)
+        }
+        if (filter == ScreenFilter.LCD_GRID) {
+            val thickX = maxOf(1f, sx / 4f)
+            for (x in 1..core.width) {
+                val px = dst.left + x * sx
+                canvas.drawRect(px - thickX, dst.top.toFloat(), px, dst.bottom.toFloat(), gridPaint)
+            }
         }
     }
 

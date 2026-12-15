@@ -323,15 +323,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private fun screenArea(w: Int, h: Int): Rect {
         val c = core ?: return Rect(0, 0, w, h)
         val portrait = h > w
-        val availH = if (portrait) (h * 0.55f).toInt() else h
-        val scale = min(w.toFloat() / c.width, availH.toFloat() / c.height)
-        // Integer scaling keeps pixels crisp when there is room for it.
-        val s = if (scale >= 2f) scale.toInt().toFloat() else scale
-        val dw = (c.width * s).toInt()
-        val dh = (c.height * s).toInt()
-        val left = (w - dw) / 2
-        val top = if (portrait) (availH - dh) / 2 + 24 else (h - dh) / 2
-        return Rect(left, top, left + dw, top + dh)
+        val box = if (portrait) Rect(0, 24, w, (h * 0.55f).toInt() + 24) else Rect(0, 0, w, h)
+        return ScreenSettings.place(box, c.width, c.height, screenSettings.scale)
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -349,7 +342,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private fun startGame() {
         val c = core ?: return
         if (!surfaceReady || thread != null) return
-        thread = EmulatorThread(c, surface!!.holder, { touchButtons or keyButtons or stickButtons }, ::screenArea) { message ->
+        thread = EmulatorThread(c, surface!!.holder, { touchButtons or keyButtons or stickButtons }, ::screenArea, screenSettings) { message ->
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }.also { it.start() }
         gamepad?.fastForwardOn = false
@@ -466,6 +459,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     // ------------------------------------------------------------ menu and control settings
 
     private val settings by lazy { ControlSettings(this) }
+    private val screenSettings by lazy { ScreenSettings(this) }
     private var rootLayout: FrameLayout? = null
     private var editBar: View? = null
     private var lastInputDevice: InputDevice? = null
@@ -475,6 +469,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val t = thread ?: return
         t.paused = true
         val items = arrayOf(
+            "Screen options",
             "Move and resize on-screen buttons",
             "On-screen buttons opacity",
             (if (settings.autoHide) "✓ " else "    ") + "Hide on-screen buttons while using a controller",
@@ -486,17 +481,18 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             .setTitle("Menu")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> { keepPaused = true; startLayoutEditor() }
-                    1 -> { keepPaused = true; showOpacityDialog() }
-                    2 -> {
+                    0 -> { keepPaused = true; showScreenOptions() }
+                    1 -> { keepPaused = true; startLayoutEditor() }
+                    2 -> { keepPaused = true; showOpacityDialog() }
+                    3 -> {
                         settings.autoHide = !settings.autoHide
                         if (!settings.autoHide) gamepad?.visibility = View.VISIBLE
                     }
-                    3 -> {
+                    4 -> {
                         keepPaused = true
                         ControllerSetup(this, settings) { resume() }.start(lastInputDevice)
                     }
-                    4 -> {
+                    5 -> {
                         settings.resetMapping(lastInputDevice)
                         Toast.makeText(this, "Controller buttons reset to defaults", Toast.LENGTH_SHORT).show()
                     }
@@ -505,6 +501,58 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             .setNegativeButton("Back to game", null)
             .setOnDismissListener { if (!keepPaused) resume() }
             .show()
+    }
+
+    /**
+     * Screen options. The game stays paused and the last frame is redrawn after each change,
+     * so the effect is visible behind the dialog.
+     */
+    private fun showScreenOptions() {
+        val system = core?.systemName ?: ""
+        val isGb = !system.contains("Color") && !system.contains("Advance")
+        val s = screenSettings
+        val rows = mutableListOf<Pair<String, () -> Unit>>()
+        rows += "Size: ${s.scale.label}" to {
+            choose("Size", ScaleMode.values().map { it.label }, s.scale.ordinal) { s.scale = ScaleMode.values()[it] }
+        }
+        rows += "Filter: ${s.filter.label}" to {
+            choose("Filter", ScreenFilter.values().map { it.label }, s.filter.ordinal) { s.filter = ScreenFilter.values()[it] }
+        }
+        if (isGb) {
+            rows += "Game Boy colours: ${s.gbPalette.label}" to {
+                choose("Game Boy colours", GbPalette.values().map { it.label }, s.gbPalette.ordinal) { s.gbPalette = GbPalette.values()[it] }
+            }
+        } else {
+            rows += ((if (s.colorCorrection) "✓ " else "    ") + "Colour correction (looks like the real screen)") to {
+                s.colorCorrection = !s.colorCorrection
+                screenChanged()
+                showScreenOptions()
+            }
+        }
+        var reopening = false
+        AlertDialog.Builder(this)
+            .setTitle("Screen options")
+            .setItems(rows.map { it.first }.toTypedArray()) { _, which -> reopening = true; rows[which].second() }
+            .setPositiveButton("Back to game", null)
+            .setOnDismissListener { if (!reopening) resume() }
+            .show()
+    }
+
+    /** A single-choice list; applies the pick, redraws, and goes back to Screen options. */
+    private fun choose(title: String, labels: List<String>, current: Int, apply: (Int) -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setSingleChoiceItems(labels.toTypedArray(), current) { d, which ->
+                apply(which)
+                screenChanged()
+                d.dismiss()
+            }
+            .setOnDismissListener { showScreenOptions() }
+            .show()
+    }
+
+    private fun screenChanged() {
+        thread?.redrawRequested = true
     }
 
     private fun resume() {
