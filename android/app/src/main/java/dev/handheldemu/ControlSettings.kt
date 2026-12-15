@@ -44,9 +44,14 @@ class ControlSettings(context: Context) {
         get() = prefs.getBoolean("autoHide", true)
         set(value) = prefs.edit().putBoolean("autoHide", value).apply()
 
+    /** How many seconds rewind can go back; 0 turns rewind off. */
+    var rewindSeconds: Int
+        get() = prefs.getInt("rewindSeconds", 10)
+        set(value) = prefs.edit().putInt("rewindSeconds", value).apply()
+
     // ------------------------------------------------------------ controller mapping
 
-    /** Key code -> button bits (NativeCore buttons, or GamepadView.ACTION_FAST_FORWARD). */
+    /** Key code -> button bits (NativeCore buttons, or GamepadView.ACTION_FAST_FORWARD / ACTION_REWIND). */
     fun mapping(device: InputDevice?): Map<Int, Int> {
         val raw = prefs.getString("map.${deviceKey(device)}", null) ?: return DEFAULT_MAPPING
         val map = mutableMapOf<Int, Int>()
@@ -86,6 +91,7 @@ class ControlSettings(context: Context) {
             KeyEvent.KEYCODE_BUTTON_L1 to NativeCore.L,
             KeyEvent.KEYCODE_BUTTON_R1 to NativeCore.R,
             KeyEvent.KEYCODE_BUTTON_R2 to GamepadView.ACTION_FAST_FORWARD,
+            KeyEvent.KEYCODE_BUTTON_L2 to GamepadView.ACTION_REWIND,
             // Keyboard
             KeyEvent.KEYCODE_X to NativeCore.A,
             KeyEvent.KEYCODE_Z to NativeCore.B,
@@ -94,6 +100,7 @@ class ControlSettings(context: Context) {
             KeyEvent.KEYCODE_A to NativeCore.L,
             KeyEvent.KEYCODE_S to NativeCore.R,
             KeyEvent.KEYCODE_SPACE to GamepadView.ACTION_FAST_FORWARD,
+            KeyEvent.KEYCODE_R to GamepadView.ACTION_REWIND,
         )
     }
 }

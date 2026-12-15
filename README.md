@@ -57,6 +57,12 @@ add/and/or and if-conditions run once per frame; Game Genie and GameShark ROM pa
 change the ROM in memory. Not supported: encrypted CodeBreaker, key-changing (DEADFACE)
 codes, slide/pointer codes and Action Replay blocks. `build/emu_cheat_test` checks them.
 
+Rewind snapshots the machine every 2 frames; only the newest snapshot is kept whole and
+older ones as XOR differences, run-length coded (core/include/emu/rewind.h), capped at
+48 MB. Typically 0.1-0.5 ms per frame and 1-50 MB for 10 seconds, depending on how much
+the game changes. `build/emu_rewind_test <roms>` checks that stepping back lands exactly
+on earlier moments.
+
 Known GBA gaps: link cable between phones, and exact DMA timing (a few timing-sensitive games may still glitch).
 
 ## Layout
@@ -116,6 +122,9 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
   its sound. Linking the same game with itself gives player 2 its own separate save.
   Save states are off while linked.
 - Fast-forward: the FF button toggles 4x speed; hold R2 on a controller or Space on a keyboard.
+- Rewind: hold REW (L2 on a controller, R on a keyboard) to go back; let go to play on
+  from there. MENU > Rewind sets how far back (5-30 seconds, default 10) or turns it off.
+  Off while games are linked.
 - Cheats: MENU, then Cheats. Add a cheat with a name and its code lines, tick it to turn it
   on. Saved per game. Off during a Wi-Fi link (both phones must run identical games).
 
@@ -124,4 +133,4 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
 1. Try it on real devices, fix bugs found with homebrew games.
 2. Link cable over the internet.
 3. GBA polish: DMA timing, speed tuning on older phones.
-4. Optional: rewind, a desktop front end.
+4. Optional: a desktop front end.

@@ -312,6 +312,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     GamepadView.ACTION_MENU -> showMenu()
                 }
             }
+            onRewind = { setRewinding(it) }
         }
         // Touching the screen brings hidden on-screen buttons back.
         sv.setOnTouchListener { v, e ->
@@ -747,6 +748,26 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }.also { it.start() }
         gamepad?.fastForwardOn = false
+        if (rewindSetFor !== c) {
+            rewindSetFor = c
+            thread?.requestRewind(if (core2 != null) 0.0 else settings.rewindSeconds.toDouble())
+        }
+    }
+
+    // Rewind keeps its history in the game's native session, so it is set up once per game.
+    private var rewindSetFor: NativeCore? = null
+
+    private fun setRewinding(on: Boolean) {
+        val t = thread ?: return
+        if (on && (core2 != null || netPlay != null)) {
+            Toast.makeText(this, getString(R.string.rewind_linked), Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (on && settings.rewindSeconds == 0) {
+            Toast.makeText(this, getString(R.string.rewind_off), Toast.LENGTH_SHORT).show()
+            return
+        }
+        t.rewinding = on
     }
 
     private fun setFastForward(on: Boolean) {
@@ -905,6 +926,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         if (netPlay != null) rows += "End the Wi‑Fi link" to { stopGame(); showStartScreen() }
         if (netPlay == null) rows += "Cheats" to { keepPaused = true; showCheats() }
         rows += "Screen options" to { keepPaused = true; showScreenOptions() }
+        rows += "Rewind: ${rewindLabel(settings.rewindSeconds)}" to { keepPaused = true; showRewindOptions() }
         rows += "Move and resize on-screen buttons" to { keepPaused = true; startLayoutEditor() }
         rows += "On-screen buttons opacity" to { keepPaused = true; showOpacityDialog() }
         rows += ((if (settings.autoHide) "✓ " else "    ") + "Hide on-screen buttons while using a controller") to {
@@ -931,6 +953,21 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
      * Screen options. The game stays paused and the last frame is redrawn after each change,
      * so the effect is visible behind the dialog.
      */
+    private fun rewindLabel(seconds: Int) = if (seconds == 0) "off" else "$seconds seconds"
+
+    private fun showRewindOptions() {
+        val choices = listOf(0, 5, 10, 20, 30)
+        AlertDialog.Builder(this)
+            .setTitle("Rewind: hold REW to go back")
+            .setSingleChoiceItems(choices.map { rewindLabel(it) }.toTypedArray(), choices.indexOf(settings.rewindSeconds)) { d, which ->
+                settings.rewindSeconds = choices[which]
+                thread?.requestRewind(if (core2 != null) 0.0 else choices[which].toDouble())
+                d.dismiss()
+            }
+            .setOnDismissListener { resume() }
+            .show()
+    }
+
     private fun showScreenOptions() {
         val system = core?.systemName ?: ""
         val isGb = !system.contains("Color") && !system.contains("Advance")
@@ -1062,6 +1099,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         if (core == null || bits == 0) return super.onKeyDown(keyCode, event)
         usedController(event)
         if (bits and GamepadView.ACTION_FAST_FORWARD != 0) setFastForward(true)
+        if (bits and GamepadView.ACTION_REWIND != 0 && event.repeatCount == 0) setRewinding(true)
         keyButtons = keyButtons or (bits and 0x3FF)
         return true
     }
@@ -1070,6 +1108,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val bits = settings.mapping(event.device)[keyCode] ?: 0
         if (core == null || bits == 0) return super.onKeyUp(keyCode, event)
         if (bits and GamepadView.ACTION_FAST_FORWARD != 0) setFastForward(false)
+        if (bits and GamepadView.ACTION_REWIND != 0) setRewinding(false)
         keyButtons = keyButtons and (bits and 0x3FF).inv()
         return true
     }

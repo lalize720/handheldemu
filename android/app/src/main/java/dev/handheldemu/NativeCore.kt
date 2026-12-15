@@ -47,6 +47,12 @@ class NativeCore private constructor(private var handle: Long) : AutoCloseable {
     /** "" if [code] is a cheat this game's system can use, otherwise what's wrong. */
     fun checkCheat(code: String): String = nativeCheckCheat(handle, code)
 
+    /** Rewind: keep [seconds] of history; 0 turns it off. Call only from the emulator thread. */
+    fun setRewind(seconds: Double) = nativeSetRewind(handle, seconds)
+
+    /** Steps back a moment and copies that picture; false when there is no more history. */
+    fun rewindStep(pixels: IntArray): Boolean = nativeRewindStep(handle, pixels)
+
     var saveRam: ByteArray
         get() = nativeGetSaveRam(handle)
         set(value) = nativeSetSaveRam(handle, value)
@@ -105,6 +111,8 @@ class NativeCore private constructor(private var handle: Long) : AutoCloseable {
         @JvmStatic private external fun nativeSetFixedClock(handle: Long, seconds: Long)
         @JvmStatic private external fun nativeSetCheats(handle: Long, codes: Array<String>): String
         @JvmStatic private external fun nativeCheckCheat(handle: Long, code: String): String
+        @JvmStatic private external fun nativeSetRewind(handle: Long, seconds: Double)
+        @JvmStatic private external fun nativeRewindStep(handle: Long, pixels: IntArray): Boolean
         @JvmStatic private external fun nativeLink(a: Long, b: Long): Boolean
         @JvmStatic private external fun nativeUnlink(a: Long, b: Long)
         @JvmStatic private external fun nativeRunLinkedFrame(a: Long, b: Long, buttonsA: Int, buttonsB: Int, pixelsA: IntArray, pixelsB: IntArray)

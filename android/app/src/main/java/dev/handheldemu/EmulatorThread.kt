@@ -44,6 +44,14 @@ class EmulatorThread(
     /** While true the game runs at [FAST_FORWARD_SPEED]x and audio is muted. */
     @Volatile var fastForward = false
 
+    /** While true the game runs backwards (single games only), silently. */
+    @Volatile var rewinding = false
+    private var rewindEndShown = false
+
+    @Volatile private var pendingRewind: Double? = null
+    /** Sets how many seconds of history to keep (0 = rewind off); clears the history. */
+    fun requestRewind(seconds: Double) { pendingRewind = seconds }
+
     // Save-state requests are carried out between frames on this thread.
     @Volatile private var pendingSave: Pair<File, String>? = null
     @Volatile private var pendingLoad: Pair<File, String>? = null
@@ -101,6 +109,20 @@ class EmulatorThread(
                     continue
                 }
                 handleStateRequests()
+                if (rewinding && partner == null && net == null) {
+                    if (!core.rewindStep(pixels)) {
+                        if (!rewindEndShown) mainHandler.post { onMessage("Can't rewind any further") }
+                        rewindEndShown = true
+                    }
+                    playAudio(core, audio, false)
+                    draw()
+                    next += frameNanos
+                    val wait = next - System.nanoTime()
+                    if (wait > 0) sleep(wait / 1_000_000, (wait % 1_000_000).toInt())
+                    else if (wait < -frameNanos * 5) next = System.nanoTime()
+                    continue
+                }
+                rewindEndShown = false
                 // Fast-forward runs several frames per displayed frame and drops their sound.
                 val frames = if (fastForward && net == null) FAST_FORWARD_SPEED else 1
                 if (net != null) {
@@ -205,6 +227,10 @@ class EmulatorThread(
     }
 
     private fun handleStateRequests() {
+        pendingRewind?.let {
+            pendingRewind = null
+            core.setRewind(it)
+        }
         pendingCheats?.let { (target, codes) ->
             pendingCheats = null
             val error = target.setCheats(codes)
