@@ -149,6 +149,30 @@ JNIEXPORT jboolean JNICALL Java_dev_handheldemu_NativeCore_nativeLoadBios(JNIEnv
     return session(handle)->core->loadBios(toVector(env, data)) ? JNI_TRUE : JNI_FALSE;
 }
 
+// Cheats: replaces the active cheats. Returns "" or a message about the first bad one.
+JNIEXPORT jstring JNICALL Java_dev_handheldemu_NativeCore_nativeSetCheats(JNIEnv* env, jclass, jlong handle,
+                                                                         jobjectArray codes) {
+    std::vector<std::string> list;
+    jsize n = env->GetArrayLength(codes);
+    for (jsize i = 0; i < n; ++i) {
+        auto s = static_cast<jstring>(env->GetObjectArrayElement(codes, i));
+        const char* chars = env->GetStringUTFChars(s, nullptr);
+        list.emplace_back(chars);
+        env->ReleaseStringUTFChars(s, chars);
+        env->DeleteLocalRef(s);
+    }
+    return env->NewStringUTF(session(handle)->core->setCheats(list).c_str());
+}
+
+// Checks one cheat's code for this game's system: "" if usable, else a message.
+JNIEXPORT jstring JNICALL Java_dev_handheldemu_NativeCore_nativeCheckCheat(JNIEnv* env, jclass, jlong handle,
+                                                                          jstring code) {
+    const char* chars = env->GetStringUTFChars(code, nullptr);
+    std::string result = emu::checkCheat(session(handle)->core->system(), chars);
+    env->ReleaseStringUTFChars(code, chars);
+    return env->NewStringUTF(result.c_str());
+}
+
 JNIEXPORT void JNICALL Java_dev_handheldemu_NativeCore_nativeReset(JNIEnv*, jclass, jlong handle) {
     session(handle)->core->reset();
 }

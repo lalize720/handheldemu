@@ -21,3 +21,7 @@ target_link_libraries(emu_link_test PRIVATE emucore)
 # Save-state round trip test: ./build/emu_state_test <roms...>
 add_executable(emu_state_test tools/tests/state_test.cpp)
 target_link_libraries(emu_state_test PRIVATE emucore)
+
+# Cheat codes: decoding and applying (GB GameShark/Game Genie, GBA formats): ./build/emu_cheat_test
+add_executable(emu_cheat_test tools/tests/cheat_test.cpp)
+target_link_libraries(emu_cheat_test PRIVATE emucore)

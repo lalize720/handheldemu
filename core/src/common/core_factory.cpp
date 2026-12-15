@@ -1,3 +1,4 @@
+#include "cheats.h"
 #include <algorithm>
 #include <cctype>
 
@@ -33,6 +34,15 @@ std::unique_ptr<Core> createCore(System system) {
         case System::GBC: return std::make_unique<gb::GameBoy>();
         case System::GBA: return std::make_unique<gba::Gba>();
         default: return nullptr;
+    }
+}
+
+std::string checkCheat(System s, const std::string& code) {
+    CheatProgram p;
+    switch (s) {
+        case System::GB: case System::GBC: return parseGbCheat(code, p);
+        case System::GBA: return parseGbaCheat(code, p);
+        default: return "Cheats aren't supported for this system";
     }
 }
 

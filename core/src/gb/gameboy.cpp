@@ -304,6 +304,36 @@ uint8_t GameBoy::linkExchange(uint8_t fromMaster) {
 void GameBoy::beginFrame() {
     if (buttons_ & ~lastButtons_) requestInterrupt(4);  // joypad interrupt on press
     lastButtons_ = buttons_;
+    if (!cheatOps_.empty()) applyCheats();
+}
+
+std::string GameBoy::setCheats(const std::vector<std::string>& cheats) {
+    std::string firstError;
+    std::vector<RomPatch> patches;
+    cheatOps_.clear();
+    for (size_t i = 0; i < cheats.size(); ++i) {
+        CheatProgram p;
+        std::string err = parseGbCheat(cheats[i], p);
+        if (!err.empty()) {
+            if (firstError.empty()) firstError = "Cheat " + std::to_string(i + 1) + ": " + err;
+            continue;
+        }
+        cheatOps_.insert(cheatOps_.end(), p.ops.begin(), p.ops.end());
+        patches.insert(patches.end(), p.patches.begin(), p.patches.end());
+    }
+    cart_.setPatches(patches);
+    return firstError;
+}
+
+void GameBoy::applyCheats() {
+    struct Mem {
+        GameBoy& gb;
+        uint32_t read(uint32_t addr, int) { return gb.read(uint16_t(addr)); }
+        void write(uint32_t addr, int, uint32_t v) {
+            if (addr >= 0x8000 && addr <= 0xFFFF) gb.write(uint16_t(addr), uint8_t(v));
+        }
+    } mem{*this};
+    runCheatOps(cheatOps_, mem, buttons_);
 }
 
 void GameBoy::runUntil(uint64_t time) {

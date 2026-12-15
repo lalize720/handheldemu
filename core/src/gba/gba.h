@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "../common/cheats.h"
 #include "../gb/gb.h"  // the GBA reuses the Game Boy's four PSG sound channels
 #include "emu/core.h"
 
@@ -245,6 +246,7 @@ public:
     void beginFrame() override;
     void runUntil(uint64_t time) override;
     void setFixedClock(int64_t localSeconds) override { rtc_.setFixedClock(localSeconds, &time_); }
+    std::string setCheats(const std::vector<std::string>& cheats) override;
 
     // Bus (used by the CPU and DMA). `cycles` accumulates wait states.
     uint32_t read32(uint32_t addr, bool seq = false);
@@ -288,6 +290,11 @@ private:
     Rtc rtc_;
     bool loaded_ = false, realBios_ = false;
     std::vector<uint8_t> rom_;
+    std::vector<std::vector<CheatOp>> cheats_;
+    std::vector<std::pair<uint32_t, uint8_t>> romPatched_;  // ROM offset, original byte
+    void applyCheats();
+    uint32_t cheatRead(uint32_t addr, int width);
+    void cheatWrite(uint32_t addr, int width, uint32_t v);
     std::array<uint8_t, 0x4000> bios_{};
     std::array<uint8_t, 0x40000> ewram_{};
     std::array<uint8_t, 0x8000> iwram_{};

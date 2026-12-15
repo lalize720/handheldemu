@@ -37,6 +37,16 @@ class NativeCore private constructor(private var handle: Long) : AutoCloseable {
      */
     fun setFixedClock(localSeconds: Long) = nativeSetFixedClock(handle, localSeconds)
 
+    /**
+     * Replaces the active cheats (each one or more code lines). Returns "" or a message
+     * about the first cheat that couldn't be read. Call only from the emulator thread
+     * while a game is running.
+     */
+    fun setCheats(codes: List<String>): String = nativeSetCheats(handle, codes.toTypedArray())
+
+    /** "" if [code] is a cheat this game's system can use, otherwise what's wrong. */
+    fun checkCheat(code: String): String = nativeCheckCheat(handle, code)
+
     var saveRam: ByteArray
         get() = nativeGetSaveRam(handle)
         set(value) = nativeSetSaveRam(handle, value)
@@ -93,6 +103,8 @@ class NativeCore private constructor(private var handle: Long) : AutoCloseable {
         @JvmStatic private external fun nativeLoadState(handle: Long, data: ByteArray): Boolean
         @JvmStatic private external fun nativeLoadBios(handle: Long, data: ByteArray): Boolean
         @JvmStatic private external fun nativeSetFixedClock(handle: Long, seconds: Long)
+        @JvmStatic private external fun nativeSetCheats(handle: Long, codes: Array<String>): String
+        @JvmStatic private external fun nativeCheckCheat(handle: Long, code: String): String
         @JvmStatic private external fun nativeLink(a: Long, b: Long): Boolean
         @JvmStatic private external fun nativeUnlink(a: Long, b: Long)
         @JvmStatic private external fun nativeRunLinkedFrame(a: Long, b: Long, buttonsA: Int, buttonsB: Int, pixelsA: IntArray, pixelsB: IntArray)

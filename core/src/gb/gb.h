@@ -3,8 +3,10 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "../common/cheats.h"
 #include "../common/state.h"
 #include "emu/core.h"
 
@@ -26,6 +28,8 @@ public:
     const std::vector<uint8_t>& ram() const { return ram_; }
     std::string title() const { return title_; }
     void tickRtc(int cpuCycles);  // MBC3 real-time clock
+    // Cheat ROM patches (Game Genie). Replaces the previous set.
+    void setPatches(const std::vector<RomPatch>& patches);
 
 private:
     enum class Mbc { None, Mbc1, Mbc2, Mbc3, Mbc5 };
@@ -42,6 +46,7 @@ private:
     std::array<uint8_t, 5> rtc_{}, rtcLatched_{};
     uint8_t rtcLatchPrev_ = 0xFF;
     int rtcSubCycles_ = 0;
+    std::vector<std::pair<uint32_t, uint8_t>> patched_;  // ROM offset, original byte
 };
 
 // ---------------------------------------------------------------- CPU (Sharp SM83)
@@ -217,6 +222,7 @@ public:
     std::string serialOutput() const override { return serial_; }
     std::vector<uint8_t> saveState() override;
     bool loadState(const std::vector<uint8_t>& data) override;
+    std::string setCheats(const std::vector<std::string>& cheats) override;
     double framesPerSecond() const override { return 4194304.0 / 70224.0; }
 
     ~GameBoy() override;
@@ -267,6 +273,8 @@ private:
     GameBoy* link_ = nullptr;  // link cable partner (not saved in states)
     uint64_t time_ = 0;        // emulated time in 1/16777216 s units
     std::string serial_;
+    std::vector<CheatOp> cheatOps_;
+    void applyCheats();
     // OAM DMA
     bool dmaActive_ = false;
     uint16_t dmaSource_ = 0;
