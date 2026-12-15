@@ -214,6 +214,11 @@ public:
     double framesPerSecond() const override { return 16777216.0 / 280896.0; }
     std::vector<uint8_t> saveState() override;
     bool loadState(const std::vector<uint8_t>& data) override;
+    ~Gba() override;
+    bool connectLink(Core* other, bool parent) override;
+    uint64_t emulatedTime() const override { return time_; }
+    void beginFrame() override;
+    void runUntil(uint64_t time) override;
 
     // Bus (used by the CPU and DMA). `cycles` accumulates wait states.
     uint32_t read32(uint32_t addr, bool seq = false);
@@ -264,6 +269,18 @@ private:
     uint32_t biosLatch_ = 0;
     bool intrWaitActive_ = false;
 
+    // Serial port / link cable (not saved in states)
+    Gba* link_ = nullptr;
+    bool linkParent_ = true;
+    int sioCycles_ = 0;        // time left in a transfer this side started
+    bool sioStartSeen_ = false;
+    uint64_t time_ = 0;        // total cycles since power-on
+    void sioControlWritten();
+    void sioFinish();
+    void sioRaise(Gba& g);
+    uint16_t sioControlRead() const;
+    int sioMode() const;       // 0/1 normal 8/32-bit, 2 multiplayer, 3 UART, -1 not SIO
+
     // Video timing
     int lineCycles_ = 0;
     int vcount_ = 0;
@@ -287,6 +304,7 @@ private:
     bool prefetch_ = false;
 
     void tick(int cycles);
+    void step();  // one CPU instruction (or a short halted wait) plus its cycles
     void tickTimers(int cycles);
     void timerOverflow(int n, int times);
     void updateWaitStates();

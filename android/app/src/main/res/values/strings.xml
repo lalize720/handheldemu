@@ -10,4 +10,7 @@
     <string name="library_empty">No games yet.\n\nTap \"Add games folder\" and pick the folder where you keep your .gb, .gbc and .gba files. New games in that folder show up automatically.\n\nNo games or BIOS files are included.</string>
     <string name="game_missing">This game file can\'t be opened any more. It may have been moved or deleted.</string>
     <string name="removed_note">If the game is still in a games folder, it comes back on the next rescan.</string>
+    <string name="link_started">Linked! Tap a game to give it the controls. Its sound plays.</string>
+    <string name="link_no_states">Save states are off while two games are linked. In-game saves still work.</string>
+    <string name="link_mismatch">These two games can\'t link. Game Boy and Game Boy Color games link with each other; GBA games link with GBA games.</string>
 </resources>

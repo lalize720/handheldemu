@@ -219,6 +219,15 @@ public:
     bool loadState(const std::vector<uint8_t>& data) override;
     double framesPerSecond() const override { return 4194304.0 / 70224.0; }
 
+    ~GameBoy() override;
+    bool connectLink(Core* other, bool parent) override;
+    uint64_t emulatedTime() const override { return time_; }
+    void beginFrame() override;
+    void runUntil(uint64_t time) override;
+    // Called by the linked partner when its internal-clock transfer finishes:
+    // swaps bytes if this side is waiting with the external clock, else returns FF.
+    uint8_t linkExchange(uint8_t fromMaster);
+
     // Forces DMG mode even for CGB-capable ROMs (set before reset()).
     void setForceDmg(bool v) { forceDmg_ = v; }
     bool cgbMode() const { return cgbMode_; }
@@ -255,6 +264,8 @@ private:
     int timaReloadDelay_ = 0;
     bool lastTimerBit_ = false;
     int serialCycles_ = 0;
+    GameBoy* link_ = nullptr;  // link cable partner (not saved in states)
+    uint64_t time_ = 0;        // emulated time in 1/16777216 s units
     std::string serial_;
     // OAM DMA
     bool dmaActive_ = false;

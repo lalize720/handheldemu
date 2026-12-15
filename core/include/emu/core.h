@@ -67,6 +67,17 @@ public:
     virtual double framesPerSecond() const = 0;
     const std::string& error() const { return error_; }
 
+    // ---- Link cable between two cores in one process (see linkCores below).
+    // Connects this core to `other` (same family: GB/GBC with GB/GBC, GBA with GBA),
+    // or disconnects with nullptr. `parent` picks which GBA is player 1.
+    virtual bool connectLink(Core* other, bool parent) { (void)other; (void)parent; return false; }
+    // Emulated time since power-on, in units of 1/16777216 s (one GBA cycle).
+    virtual uint64_t emulatedTime() const { return 0; }
+    // Per-frame input handling, done once before a frame is run with runUntil().
+    virtual void beginFrame() {}
+    // Runs until emulatedTime() >= time (whole instructions, so it may overshoot a little).
+    virtual void runUntil(uint64_t time) { (void)time; }
+
 protected:
     std::string error_;
 };
@@ -78,5 +89,15 @@ System detectSystem(const std::vector<uint8_t>& rom, const std::string& fileName
 std::unique_ptr<Core> createCore(System system);
 
 const char* systemName(System s);
+
+// Connects two cores with a link cable; `a` is player 1. Returns false if they can't be
+// linked (different families). Unlink before destroying either core.
+bool linkCores(Core& a, Core& b);
+void unlinkCores(Core& a, Core& b);
+// Runs both cores for one frame's worth of time, alternating in short slices so
+// that each sees the other's link cable signals at nearly the same moment.
+void runLinkedFrame(Core& a, Core& b);
+// One frame in emulated-time units (both systems run at 280896 GBA cycles per frame).
+constexpr uint64_t kFrameTime = 280896;
 
 }  // namespace emu

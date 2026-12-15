@@ -70,11 +70,11 @@ void GameBoy::tickMCycle() {
     }
     setDiv(uint16_t(divCounter_ + 4));
 
-    // Serial transfer with the internal clock (no link partner: shifts in 1s).
+    // Serial transfer with the internal clock. Without a link partner 1s shift in.
     if (serialCycles_ > 0) {
         serialCycles_ -= 4;
         if (serialCycles_ <= 0) {
-            sb_ = 0xFF;
+            sb_ = link_ ? link_->linkExchange(sb_) : 0xFF;
             sc_ &= 0x7F;
             requestInterrupt(3);
         }
@@ -92,6 +92,7 @@ void GameBoy::tickMCycle() {
 
     // In double speed mode the CPU runs twice as fast as the PPU and APU.
     int dots = doubleSpeed_ ? 2 : 4;
+    time_ += uint64_t(dots) * 4;
     ppu_.tick(dots);
     apu_.tick(dots);
     cart_.tickRtc(dots);
@@ -219,7 +220,7 @@ void GameBoy::writeIo(uint16_t addr, uint8_t v) {
         case 0xFF02:
             sc_ = v;
             if ((v & 0x81) == 0x81) {
-                serial_ += char(sb_);
+                if (!link_) serial_ += char(sb_);  // test ROMs print through the serial port
                 serialCycles_ = (cgbMode_ && (v & 2)) ? 128 : 4096;
             }
             return;
@@ -279,10 +280,40 @@ void GameBoy::writeIo(uint16_t addr, uint8_t v) {
 
 // ------------------------------------------------------------------ frame
 
-void GameBoy::runFrame() {
-    if (!loaded_) return;
+GameBoy::~GameBoy() {
+    if (link_ && link_->link_ == this) link_->link_ = nullptr;
+}
+
+bool GameBoy::connectLink(Core* other, bool) {
+    if (!other) { link_ = nullptr; return true; }
+    auto* gb = dynamic_cast<GameBoy*>(other);
+    if (!gb) return false;
+    link_ = gb;
+    return true;
+}
+
+uint8_t GameBoy::linkExchange(uint8_t fromMaster) {
+    if ((sc_ & 0x81) != 0x80) return 0xFF;  // not waiting for an external-clock transfer
+    uint8_t out = sb_;
+    sb_ = fromMaster;
+    sc_ &= 0x7F;
+    requestInterrupt(3);
+    return out;
+}
+
+void GameBoy::beginFrame() {
     if (buttons_ & ~lastButtons_) requestInterrupt(4);  // joypad interrupt on press
     lastButtons_ = buttons_;
+}
+
+void GameBoy::runUntil(uint64_t time) {
+    if (!loaded_) return;
+    while (time_ < time) cpu_.step();
+}
+
+void GameBoy::runFrame() {
+    if (!loaded_) return;
+    beginFrame();
 
     // Stop at VBlank, or after one frame's worth of cycles if the LCD is off.
     const uint64_t frameMCycles = 70224 / 4 * (doubleSpeed_ ? 2 : 1);

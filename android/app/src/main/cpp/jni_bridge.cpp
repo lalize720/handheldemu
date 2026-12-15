@@ -86,6 +86,29 @@ JNIEXPORT void JNICALL Java_dev_handheldemu_NativeCore_nativeRunFrame(JNIEnv* en
                            reinterpret_cast<const jint*>(core.framebuffer()));
 }
 
+// Link cable between two sessions in this process. Returns false if the games can't be
+// linked (a GB/GBC game can only link with GB/GBC, GBA with GBA).
+JNIEXPORT jboolean JNICALL Java_dev_handheldemu_NativeCore_nativeLink(JNIEnv*, jclass, jlong a, jlong b) {
+    return emu::linkCores(*session(a)->core, *session(b)->core) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_dev_handheldemu_NativeCore_nativeUnlink(JNIEnv*, jclass, jlong a, jlong b) {
+    emu::unlinkCores(*session(a)->core, *session(b)->core);
+}
+
+// Runs both linked games for one frame in lockstep and copies both framebuffers.
+JNIEXPORT void JNICALL Java_dev_handheldemu_NativeCore_nativeRunLinkedFrame(JNIEnv* env, jclass, jlong a, jlong b,
+                                                                             jint buttonsA, jint buttonsB,
+                                                                             jintArray pixelsA, jintArray pixelsB) {
+    emu::Core& ca = *session(a)->core;
+    emu::Core& cb = *session(b)->core;
+    ca.setButtons(uint32_t(buttonsA));
+    cb.setButtons(uint32_t(buttonsB));
+    emu::runLinkedFrame(ca, cb);
+    env->SetIntArrayRegion(pixelsA, 0, ca.width() * ca.height(), reinterpret_cast<const jint*>(ca.framebuffer()));
+    env->SetIntArrayRegion(pixelsB, 0, cb.width() * cb.height(), reinterpret_cast<const jint*>(cb.framebuffer()));
+}
+
 // Copies pending stereo samples into `out`; returns the number of shorts written.
 JNIEXPORT jint JNICALL Java_dev_handheldemu_NativeCore_nativeDrainAudio(JNIEnv* env, jclass, jlong handle,
                                                                          jshortArray out) {

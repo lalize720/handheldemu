@@ -45,4 +45,31 @@ const char* systemName(System s) {
     }
 }
 
+bool linkCores(Core& a, Core& b) {
+    if (&a == &b) return false;
+    if (!a.connectLink(&b, true)) return false;
+    if (!b.connectLink(&a, false)) { a.connectLink(nullptr, true); return false; }
+    return true;
+}
+
+void unlinkCores(Core& a, Core& b) {
+    a.connectLink(nullptr, true);
+    b.connectLink(nullptr, false);
+}
+
+void runLinkedFrame(Core& a, Core& b) {
+    // 128 slices per frame: about 130 microseconds of emulated time each, much
+    // shorter than any link transfer (a GB byte takes ~1 ms, a GBA multiplayer
+    // transfer ~0.35 ms), so neither side sees a stale state from the other.
+    constexpr uint64_t kSlices = 128;
+    a.beginFrame();
+    b.beginFrame();
+    const uint64_t startA = a.emulatedTime(), startB = b.emulatedTime();
+    for (uint64_t i = 1; i <= kSlices; ++i) {
+        uint64_t t = kFrameTime * i / kSlices;
+        a.runUntil(startA + t);
+        b.runUntil(startB + t);
+    }
+}
+
 }  // namespace emu
