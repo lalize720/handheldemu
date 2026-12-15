@@ -19,15 +19,15 @@ class Onboarding(private val activity: Activity) {
 
     fun reset() = prefs.edit().clear().apply()
 
-    private class Page(val icon: String, val title: String, val body: String)
+    private class Page(val icon: Int, val title: String, val body: String)
 
     private val pages = listOf(
-        Page("", "Welcome to Mnemo Emu",
+        Page(0, "Welcome to Mnemo Emu",
             "Play your own Game Boy, Game Boy Color and Game Boy Advance games on your phone."),
-        Page("📁", "Bring your own games",
+        Page(R.drawable.ic_folder, "Bring your own games",
             "Mnemo Emu doesn't come with any games. Put your .gb, .gbc and .gba files in one folder on " +
                 "your phone, then choose that folder. Games you add there later show up by themselves."),
-        Page("⟲", "Pick up where you left off",
+        Page(R.drawable.ic_rewind, "Pick up where you left off",
             "Leaving a game saves your spot, so Resume carries on from there. While playing, hold REW to " +
                 "go back a few seconds and tap MENU to save, load, or change the controls and screen."),
     )
@@ -43,13 +43,14 @@ class Onboarding(private val activity: Activity) {
             content.removeAllViews()
             val p = pages[page]
             val iconSize = Ui.dp(activity, 64f)
-            if (p.icon.isEmpty()) {
+            if (p.icon == 0) {
                 content.addView(ImageView(activity).apply {
                     setImageDrawable(activity.applicationInfo.loadIcon(activity.packageManager))
                 }, LinearLayout.LayoutParams(iconSize, iconSize).apply { gravity = Gravity.CENTER_HORIZONTAL })
             } else {
-                content.addView(Ui.text(activity, p.icon, 30f, Ui.GOLD).apply {
-                    gravity = Gravity.CENTER
+                content.addView(Ui.icon(activity, p.icon, Ui.GOLD).apply {
+                    val pad = Ui.dp(activity, 16f)
+                    setPadding(pad, pad, pad, pad)
                     background = Ui.rounded(Ui.CARD, Ui.dp(activity, 18f).toFloat(), Ui.LINE, Ui.dp(activity, 1f))
                 }, LinearLayout.LayoutParams(iconSize, iconSize).apply { gravity = Gravity.CENTER_HORIZONTAL })
             }

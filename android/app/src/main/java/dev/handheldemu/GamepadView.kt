@@ -141,9 +141,9 @@ class GamepadView(context: Context, private val settings: ControlSettings) : Vie
             add("ff", ACTION_FAST_FORWARD, "FF", Shape.PILL, 1.3f, 0.5f, w / 2 + step * 1f, ay)
             add("menu", ACTION_MENU, "MENU", Shape.PILL, 1.3f, 0.5f, w / 2 + step * 2f, ay)
         } else {
-            add("rewind", ACTION_REWIND, "⟲ REW", Shape.PILL, 1.6f, 0.55f, w / 2 - step * 1.15f, ay)
+            add("rewind", ACTION_REWIND, "REW", Shape.PILL, 1.6f, 0.55f, w / 2 - step * 1.15f, ay)
             add("ff", ACTION_FAST_FORWARD, "FF 4×", Shape.PILL, 1.6f, 0.55f, w / 2, ay)
-            add("menu", ACTION_MENU, "☰ MENU", Shape.PILL, 1.6f, 0.55f, w / 2 + step * 1.15f, ay)
+            add("menu", ACTION_MENU, "MENU", Shape.PILL, 1.6f, 0.55f, w / 2 + step * 1.15f, ay)
         }
         if (showShoulders) {
             val ly = if (portrait) baseY - unit * 2.8f else unit * 0.8f

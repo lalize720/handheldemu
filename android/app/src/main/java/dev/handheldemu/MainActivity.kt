@@ -169,9 +169,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         sheet.add(Ui.text(this, details, 12f, Ui.DIM), 2f)
         sheet.add(Ui.button(this, if (canResume) "▶  Resume" else "▶  Play") { sheet.dismiss(); playGame(game, resume = canResume) }, 14f)
         val tiles = listOf(
-            Ui.tile(this, "⇄", "Link on\nthis phone") { sheet.dismiss(); pickLinkPartner(game) },
-            Ui.tile(this, "⌁", "Link with\na friend") { sheet.dismiss(); showWifiLink(game) },
-            Ui.tile(this, if (game.favourite) "★" else "☆", if (game.favourite) "Favourite" else "Add to\nfavourites") {
+            Ui.tile(this, R.drawable.ic_link, "Link on\nthis phone") { sheet.dismiss(); pickLinkPartner(game) },
+            Ui.tile(this, R.drawable.ic_wifi, "Link with\na friend") { sheet.dismiss(); showWifiLink(game) },
+            Ui.tile(this, if (game.favourite) R.drawable.ic_star else R.drawable.ic_star_outline, if (game.favourite) "Favourite" else "Add to\nfavourites") {
                 library.setFavourite(game.uri, !game.favourite)
                 libraryScreen?.refresh()
                 sheet.dismiss()
@@ -180,10 +180,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         sheet.add(Ui.row(this, tiles), 12f)
         sheet.add(Ui.divider(this), 14f)
         if (canResume) {
-            sheet.add(Ui.listRow(this, "↺", "Start from the in-game save") { sheet.dismiss(); playGame(game, resume = false) })
+            sheet.add(Ui.listRow(this, R.drawable.ic_restart, "Start from the in-game save") { sheet.dismiss(); playGame(game, resume = false) })
             sheet.add(Ui.divider(this))
         }
-        sheet.add(Ui.listRow(this, "⌫", "Remove from list") {
+        sheet.add(Ui.listRow(this, R.drawable.ic_remove, "Remove from list") {
             sheet.dismiss()
             library.remove(game.uri)
             libraryScreen?.refresh()
@@ -192,7 +192,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         })
         if (hasSave || states.isNotEmpty()) {
             sheet.add(Ui.divider(this))
-            sheet.add(Ui.listRow(this, "🗑", "Delete save data…", color = Ui.DANGER) {
+            sheet.add(Ui.listRow(this, R.drawable.ic_delete, "Delete save data…", color = Ui.DANGER) {
                 sheet.dismiss()
                 confirmDeleteSaves(game, hasSave, states)
             })
@@ -405,8 +405,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         // from the start; touching the screen brings them back.
         if (settings.autoHide && controllerConnected()) pad.visibility = View.GONE
         if (netPlay == null) onboarding.tip(root, "game",
-            "Hold ⟲ REW to go back a few seconds. Tap FF for 4× speed. " +
-                "Tap ☰ MENU to save, load, change the controls or screen, and quit.", Gravity.CENTER)
+            "Hold REW to go back a few seconds. Tap FF for 4× speed. " +
+                "Tap MENU to save, load, change the controls or screen, and quit.", Gravity.CENTER)
         surface = sv
         gamepad = pad
         setContentView(root)
@@ -1006,10 +1006,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         sheet.add(Ui.button(this, "▶  Back to game") { sheet.dismiss() }, 12f)
         if (core2 == null) {
             sheet.add(Ui.row(this, listOf(
-                Ui.tile(this, "⤓", "Save") { sheet.dismiss(); saveToSlot(currentSlot) },
-                Ui.tile(this, "⤒", "Load") { sheet.dismiss(); loadFromSlot(currentSlot) },
-                Ui.tile(this, "⟲", "Rewind\n" + rewindLabel(settings.rewindSeconds)) { then { showRewindOptions() } },
-                Ui.tile(this, "▣", "Screen") { then { showScreenOptions() } },
+                Ui.tile(this, R.drawable.ic_save, "Save") { sheet.dismiss(); saveToSlot(currentSlot) },
+                Ui.tile(this, R.drawable.ic_load, "Load") { sheet.dismiss(); loadFromSlot(currentSlot) },
+                Ui.tile(this, R.drawable.ic_rewind, "Rewind\n" + rewindLabel(settings.rewindSeconds)) { then { showRewindOptions() } },
+                Ui.tile(this, R.drawable.ic_screen, "Screen") { then { showScreenOptions() } },
             )), 12f)
             val slots = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             fun fillSlots() {
@@ -1042,19 +1042,19 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             sheet.add(Ui.text(this, "Tap a slot, then Save or Load.", 11f, Ui.DIM).apply { gravity = Gravity.CENTER }, 6f)
         } else {
             val tiles = mutableListOf<View>()
-            if (netPlay == null) tiles += Ui.tile(this, "⇄", "Switch\ncontrols") { sheet.dismiss(); switchPlayer() }
-            tiles += Ui.tile(this, "▣", "Screen") { then { showScreenOptions() } }
+            if (netPlay == null) tiles += Ui.tile(this, R.drawable.ic_link, "Switch\ncontrols") { sheet.dismiss(); switchPlayer() }
+            tiles += Ui.tile(this, R.drawable.ic_screen, "Screen") { then { showScreenOptions() } }
             sheet.add(Ui.row(this, tiles), 12f)
         }
         sheet.add(Ui.divider(this), 12f)
-        sheet.add(Ui.listRow(this, "✥", "Controls", "Layout, controller") { then { showControlsMenu() } })
+        sheet.add(Ui.listRow(this, R.drawable.ic_controls, "Controls", "Layout, controller") { then { showControlsMenu() } })
         if (netPlay == null) {
             val on = cheatTarget()?.let { cheatList(it.second).cheats.count { c -> c.enabled } } ?: 0
             sheet.add(Ui.divider(this))
-            sheet.add(Ui.listRow(this, "✦", "Cheats", if (on > 0) "$on on" else "") { then { showCheats() } })
+            sheet.add(Ui.listRow(this, R.drawable.ic_cheats, "Cheats", if (on > 0) "$on on" else "") { then { showCheats() } })
         }
         sheet.add(Ui.divider(this))
-        sheet.add(Ui.listRow(this, "⏻", if (netPlay != null) "End the Wi‑Fi link" else "Quit to library", color = Ui.DANGER) {
+        sheet.add(Ui.listRow(this, R.drawable.ic_quit, if (netPlay != null) "End the Wi‑Fi link" else "Quit to library", color = Ui.DANGER) {
             keepPaused = true
             sheet.dismiss()
             goBack()

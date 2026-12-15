@@ -97,8 +97,8 @@ class LibraryScreen(
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         progress = ProgressBar(activity).apply { visibility = View.GONE }
         bar.addView(progress, LinearLayout.LayoutParams(px(26), px(26)).apply { rightMargin = px(8) })
-        bar.addView(Ui.text(activity, "⚙", 18f, Ui.LAVENDER).apply {
-            gravity = Gravity.CENTER
+        bar.addView(Ui.icon(activity, R.drawable.ic_settings, Ui.LAVENDER).apply {
+            setPadding(px(12), px(12), px(12), px(12))
             background = Ui.rounded(0x10FFFFFF, px(12).toFloat())
             contentDescription = "Settings"
             setOnClickListener { onSettings() }
