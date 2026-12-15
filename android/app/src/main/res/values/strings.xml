@@ -17,4 +17,7 @@
     <string name="wifi_host_waiting">On your friend\'s phone, open their game\'s options and choose Link with a friend\'s phone, then Join.\n\nThis phone\'s address: %1$s</string>
     <string name="wifi_link_started">Linked over Wi‑Fi! Save states and fast-forward are off while linked; in-game saves still work.</string>
     <string name="wifi_no_ff">Fast-forward is off during a Wi‑Fi link.</string>
+    <string name="cheats_empty">No cheats for this game yet. Tap Add cheat and type or paste a code. Cheats are saved for each game.</string>
+    <string name="cheats_formats_gba">Works with: CodeBreaker / GameShark SP (12 digits, like 82025BC4 0063), GameShark v1/v2 and Action Replay v3 (16 digits, like 3D460A3F 21E23BF6), and raw codes (02025BC4:0063). Master or enable codes can be included; they are skipped.</string>
+    <string name="cheats_formats_gb">Works with: GameShark (8 digits, like 010138CD) and Game Genie (like 00A-17B-C49 or 00A-17B).</string>
 </resources>

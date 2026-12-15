@@ -716,6 +716,7 @@ void Gba::step() {
 }
 
 void Gba::beginFrame() {
+    if (!cheats_.empty()) applyCheats();
     // Keypad interrupt.
     uint16_t keycnt = load<uint16_t>(&io_[0x132]);
     if (keycnt & (1 << 14)) {
@@ -723,6 +724,85 @@ void Gba::beginFrame() {
         bool hit = (keycnt & (1 << 15)) ? (held & sel) == sel : (held & sel) != 0;
         if (hit) requestInterrupt(12);
     }
+}
+
+std::string Gba::setCheats(const std::vector<std::string>& cheats) {
+    for (auto it = romPatched_.rbegin(); it != romPatched_.rend(); ++it) rom_[it->first] = it->second;
+    romPatched_.clear();
+    cheats_.clear();
+    std::string firstError;
+    for (size_t i = 0; i < cheats.size(); ++i) {
+        CheatProgram p;
+        std::string err = parseGbaCheat(cheats[i], p);
+        if (!err.empty()) {
+            if (firstError.empty()) firstError = "Cheat " + std::to_string(i + 1) + ": " + err;
+            continue;
+        }
+        if (!p.ops.empty()) cheats_.push_back(std::move(p.ops));
+        for (const RomPatch& r : p.patches) {
+            for (uint32_t k = 0; k < r.width; ++k) {
+                uint32_t off = r.addr + k;
+                if (off >= rom_.size()) break;
+                romPatched_.emplace_back(off, rom_[off]);
+                rom_[off] = uint8_t(r.value >> (8 * k));
+            }
+        }
+    }
+    return firstError;
+}
+
+// Cheats see memory directly, without wait states or side effects (except I/O registers).
+uint32_t Gba::cheatRead(uint32_t addr, int width) {
+    uint32_t v = 0;
+    for (int k = 0; k < width; ++k) {
+        uint32_t a = addr + uint32_t(k);
+        uint8_t b = 0;
+        switch (a >> 24) {
+            case 0x2: b = ewram_[a & 0x3FFFF]; break;
+            case 0x3: b = iwram_[a & 0x7FFF]; break;
+            case 0x4: if ((a & 0xFFFFFF) < 0x400) b = uint8_t(readIo16(a & 0x3FE) >> (8 * (a & 1))); break;
+            case 0x5: b = pal_[a & 0x3FF]; break;
+            case 0x6: b = vram_[vramOffset(a)]; break;
+            case 0x7: b = oam_[a & 0x3FF]; break;
+            default: break;
+        }
+        v |= uint32_t(b) << (8 * k);
+    }
+    return v;
+}
+
+void Gba::cheatWrite(uint32_t addr, int width, uint32_t v) {
+    if ((addr >> 24) == 0x4) {
+        int saved = busCycles;
+        quietAccess_ = true;
+        if (width == 1) write8(addr, uint8_t(v));
+        else if (width == 2) write16(addr & ~1u, uint16_t(v));
+        else write32(addr & ~3u, v);
+        quietAccess_ = false;
+        busCycles = saved;
+        return;
+    }
+    for (int k = 0; k < width; ++k) {
+        uint32_t a = addr + uint32_t(k);
+        uint8_t b = uint8_t(v >> (8 * k));
+        switch (a >> 24) {
+            case 0x2: ewram_[a & 0x3FFFF] = b; break;
+            case 0x3: iwram_[a & 0x7FFF] = b; break;
+            case 0x5: pal_[a & 0x3FF] = b; break;
+            case 0x6: vram_[vramOffset(a)] = b; break;
+            case 0x7: oam_[a & 0x3FF] = b; break;
+            default: break;
+        }
+    }
+}
+
+void Gba::applyCheats() {
+    struct Mem {
+        Gba& g;
+        uint32_t read(uint32_t a, int w) { return g.cheatRead(a, w); }
+        void write(uint32_t a, int w, uint32_t v) { g.cheatWrite(a, w, v); }
+    } mem{*this};
+    for (const auto& ops : cheats_) runCheatOps(ops, mem, buttons_);
 }
 
 std::vector<uint8_t> Gba::saveRam() const { return backup_.data(); }

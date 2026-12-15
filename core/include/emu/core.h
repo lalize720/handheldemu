@@ -61,6 +61,12 @@ public:
     virtual std::vector<uint8_t> saveState() { return {}; }
     virtual bool loadState(const std::vector<uint8_t>& data) { (void)data; return false; }
 
+    // Cheats. Each entry is one cheat: one or more code lines separated by newlines
+    // (GB/GBC: GameShark, Game Genie; GBA: raw, CodeBreaker, GameShark v1/v2,
+    // Action Replay v3). Replaces the cheats in use. Cheats that can't be read are
+    // left out; the result names the first of them, or is empty if all were fine.
+    virtual std::string setCheats(const std::vector<std::string>& cheats) { (void)cheats; return {}; }
+
     // Text written to the serial port (used by test ROMs).
     virtual std::string serialOutput() const { return {}; }
 
@@ -94,6 +100,9 @@ System detectSystem(const std::vector<uint8_t>& rom, const std::string& fileName
 std::unique_ptr<Core> createCore(System system);
 
 const char* systemName(System s);
+
+// Checks one cheat's code for a system: empty if it can be used, else a message.
+std::string checkCheat(System s, const std::string& code);
 
 // Connects two cores with a link cable; `a` is player 1. Returns false if they can't be
 // linked (different families). Unlink before destroying either core.

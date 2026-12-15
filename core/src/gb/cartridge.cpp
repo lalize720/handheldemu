@@ -149,3 +149,28 @@ void Cartridge::tickRtc(int cpuCycles) {
 }
 
 }  // namespace emu::gb
+
+namespace emu::gb {
+
+void Cartridge::setPatches(const std::vector<RomPatch>& patches) {
+    // Put back what the previous cheats changed, newest first.
+    for (auto it = patched_.rbegin(); it != patched_.rend(); ++it) rom_[it->first] = it->second;
+    patched_.clear();
+    for (const RomPatch& p : patches) {
+        // A Game Genie patches whatever bank is mapped at the address, so patch it in every bank.
+        std::vector<uint32_t> offsets;
+        if (p.addr < 0x4000) {
+            offsets.push_back(p.addr);
+        } else {
+            for (uint32_t base = 0x4000; base + 0x4000 <= rom_.size(); base += 0x4000) offsets.push_back(base + p.addr - 0x4000);
+        }
+        for (uint32_t off : offsets) {
+            if (off >= rom_.size()) continue;
+            if (p.check && rom_[off] != p.compare) continue;
+            patched_.emplace_back(off, rom_[off]);
+            rom_[off] = uint8_t(p.value);
+        }
+    }
+}
+
+}  // namespace emu::gb

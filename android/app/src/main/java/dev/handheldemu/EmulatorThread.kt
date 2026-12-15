@@ -53,6 +53,10 @@ class EmulatorThread(
     fun requestSaveState(file: File, label: String) { pendingSave = file to label }
     fun requestLoadState(file: File, label: String) { pendingLoad = file to label }
 
+    // Cheat changes are applied between frames too.
+    @Volatile private var pendingCheats: Pair<NativeCore, List<String>>? = null
+    fun requestCheats(target: NativeCore, codes: List<String>) { pendingCheats = target to codes }
+
     private val pixels = IntArray(core.width * core.height)
     private val shown = IntArray(core.width * core.height)
     private val pixels2 = partner?.let { IntArray(it.width * it.height) }
@@ -201,6 +205,11 @@ class EmulatorThread(
     }
 
     private fun handleStateRequests() {
+        pendingCheats?.let { (target, codes) ->
+            pendingCheats = null
+            val error = target.setCheats(codes)
+            if (error.isNotEmpty()) mainHandler.post { onMessage(error) }
+        }
         pendingSave?.let { (file, label) ->
             pendingSave = null
             val message = try {

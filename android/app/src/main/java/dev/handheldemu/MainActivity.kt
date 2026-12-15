@@ -38,6 +38,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     // Linked play: the second game (player 2) and the name its save file uses.
     private var core2: NativeCore? = null
     private var saveName2 = ""
+    private var romName2 = ""  // player 2's ROM file name (its cheats are saved under it)
     // Network link play (two phones): the link and which player this phone is.
     private var netPlay: NetPlay? = null
     private var thread: EmulatorThread? = null
@@ -280,6 +281,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             romName = name
             currentSlot = 1
             saveFile().takeIf { it.exists() }?.let { newCore.saveRam = it.readBytes() }
+            applyCheatsNow(newCore, name)
             showGameScreen(newCore)
         } catch (e: Exception) {
             Toast.makeText(this, e.message ?: "Could not load ROM", Toast.LENGTH_LONG).show()
@@ -381,6 +383,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             currentSlot = 1
             saveFile().takeIf { it.exists() }?.let { c1.saveRam = it.readBytes() }
             saveFileFor(saveName2).takeIf { it.exists() }?.let { c2.saveRam = it.readBytes() }
+            romName2 = b.fileName
+            applyCheatsNow(c1, a.fileName)
+            applyCheatsNow(c2, b.fileName)
             showGameScreen(c1)
         } catch (e: Exception) {
             c2?.close()
@@ -584,6 +589,108 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             c1?.close()
             Toast.makeText(this, e.message ?: "Could not link these games", Toast.LENGTH_LONG).show()
         }
+    }
+
+    // ------------------------------------------------------------ cheats
+
+    private fun cheatList(name: String) = CheatList(File(filesDir, "cheats"), name)
+
+    /** Before the emulator thread starts: turns on the game's saved cheats. */
+    private fun applyCheatsNow(c: NativeCore, name: String) {
+        val codes = cheatList(name).activeCodes
+        if (codes.isEmpty()) return
+        val error = c.setCheats(codes)
+        if (error.isNotEmpty()) Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+    }
+
+    /** The game the cheats menu works on: the one with the controls. */
+    private fun cheatTarget(): Pair<NativeCore, String>? {
+        val c = core ?: return null
+        val c2 = core2
+        return if (c2 != null && thread?.activePlayer == 1) c2 to romName2 else c to romName
+    }
+
+    private fun showCheats() {
+        val (target, name) = cheatTarget() ?: return resume()
+        val list = cheatList(name)
+        val cheats = list.cheats
+        val builder = AlertDialog.Builder(this).setTitle("Cheats")
+        if (cheats.isEmpty()) {
+            builder.setMessage(getString(R.string.cheats_empty))
+        } else {
+            builder.setMultiChoiceItems(cheats.map { it.name }.toTypedArray(), cheats.map { it.enabled }.toBooleanArray()) {
+                _, which, on -> cheats[which].enabled = on
+            }
+        }
+        var next: (() -> Unit)? = null
+        builder.setPositiveButton("Done", null)
+            .setNeutralButton("Add cheat") { _, _ -> next = { editCheat(target, list, null) } }
+        if (cheats.isNotEmpty()) builder.setNegativeButton("Edit or delete") { _, _ -> next = { pickCheatToEdit(target, list) } }
+        builder.setOnDismissListener {
+            list.save()
+            thread?.requestCheats(target, list.activeCodes)
+            next?.invoke() ?: resume()
+        }.show()
+    }
+
+    private fun pickCheatToEdit(target: NativeCore, list: CheatList) {
+        var picked = false
+        AlertDialog.Builder(this)
+            .setTitle("Edit which cheat?")
+            .setItems(list.cheats.map { it.name }.toTypedArray()) { _, which -> picked = true; editCheat(target, list, which) }
+            .setOnDismissListener { if (!picked) showCheats() }
+            .show()
+    }
+
+    /** Adds a cheat ([index] null) or edits one, then goes back to the cheat list. */
+    private fun editCheat(target: NativeCore, list: CheatList, index: Int?, draftName: String? = null, draftCode: String? = null) {
+        val existing = index?.let { list.cheats[it] }
+        val isGba = target.systemName.contains("Advance")
+        val nameField = android.widget.EditText(this).apply {
+            hint = "Name, e.g. Infinite money"
+            setSingleLine()
+            setText(draftName ?: existing?.name ?: "")
+        }
+        val codeField = android.widget.EditText(this).apply {
+            hint = if (isGba) "82025BC4 0063\n(one code per line)" else "010138CD or 00A-17B-C49\n(one code per line)"
+            minLines = 3
+            typeface = android.graphics.Typeface.MONOSPACE
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            setText(draftCode ?: existing?.code ?: "")
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 16, 48, 0)
+            addView(nameField)
+            addView(codeField)
+            addView(TextView(this@MainActivity).apply {
+                text = getString(if (isGba) R.string.cheats_formats_gba else R.string.cheats_formats_gb)
+                textSize = 12f
+                setPadding(0, 12, 0, 0)
+            })
+        }
+        var next: () -> Unit = { showCheats() }
+        val builder = AlertDialog.Builder(this)
+            .setTitle(if (existing == null) "Add cheat" else "Edit cheat")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                val code = codeField.text.toString().trim()
+                val name = nameField.text.toString().trim().ifEmpty { code.lineSequence().first() }
+                val error = if (code.isEmpty()) "Type the cheat's code" else target.checkCheat(code)
+                if (error.isNotEmpty()) {
+                    Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+                    next = { editCheat(target, list, index, nameField.text.toString(), codeField.text.toString()) }
+                } else if (existing == null) {
+                    list.cheats.add(Cheat(name, code, enabled = true))
+                } else {
+                    existing.name = name
+                    existing.code = code
+                }
+            }
+            .setNegativeButton("Cancel", null)
+        if (existing != null) builder.setNeutralButton("Delete") { _, _ -> list.cheats.removeAt(index) }
+        builder.setOnDismissListener { list.save(); next() }.show()
     }
 
     private fun readGame(game: Game): ByteArray? {
@@ -796,6 +903,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val rows = mutableListOf<Pair<String, () -> Unit>>()
         if (core2 != null && netPlay == null) rows += "Give the controls to the other game" to { switchPlayer() }
         if (netPlay != null) rows += "End the Wi‑Fi link" to { stopGame(); showStartScreen() }
+        if (netPlay == null) rows += "Cheats" to { keepPaused = true; showCheats() }
         rows += "Screen options" to { keepPaused = true; showScreenOptions() }
         rows += "Move and resize on-screen buttons" to { keepPaused = true; startLayoutEditor() }
         rows += "On-screen buttons opacity" to { keepPaused = true; showOpacityDialog() }

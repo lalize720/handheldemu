@@ -50,6 +50,13 @@ the game link uses TCP port 47810.
 The cartridge real-time clock (Pokemon Ruby/Sapphire/Emerald, detected from the ROM) uses
 the phone's local time; `build/emu_rtc_test` checks it.
 
+Cheats: GB/GBC GameShark (`010138CD`) and Game Genie (`00A-17B-C49`); GBA raw
+(`02025BC4:0063`), CodeBreaker / GameShark SP (`82025BC4 0063`), GameShark v1/v2 and
+Action Replay v3 (both `XXXXXXXX YYYYYYYY`, told apart automatically). Writes, fills,
+add/and/or and if-conditions run once per frame; Game Genie and GameShark ROM patches
+change the ROM in memory. Not supported: encrypted CodeBreaker, key-changing (DEADFACE)
+codes, slide/pointer codes and Action Replay blocks. `build/emu_cheat_test` checks them.
+
 Known GBA gaps: link cable between phones, and exact DMA timing (a few timing-sensitive games may still glitch).
 
 ## Layout
@@ -109,10 +116,12 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
   its sound. Linking the same game with itself gives player 2 its own separate save.
   Save states are off while linked.
 - Fast-forward: the FF button toggles 4x speed; hold R2 on a controller or Space on a keyboard.
+- Cheats: MENU, then Cheats. Add a cheat with a name and its code lines, tick it to turn it
+  on. Saved per game. Off during a Wi-Fi link (both phones must run identical games).
 
 ## Roadmap
 
 1. Try it on real devices, fix bugs found with homebrew games.
 2. Link cable over the internet.
 3. GBA polish: DMA timing, speed tuning on older phones.
-4. Optional: rewind, link cable, cheats, a desktop front end.
+4. Optional: rewind, a desktop front end.
