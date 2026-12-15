@@ -100,6 +100,10 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
 ## Android app
 
 - Look: navy, purple and gold, matching the memory spiral icon.
+- First launch: a three-page welcome (what the app is, bring your own games, Resume/REW/MENU)
+  ending with "Choose games folder". An empty library shows the steps and big buttons instead of
+  a blank list. One-time tips appear on the first library visit and the first game.
+  Settings > "Show the welcome and tips again" brings them back.
 - Game library start screen: pick a games folder once (Add games) and every .gb/.gbc/.gba file in it
   (and its subfolders) is shown in a grid with the screenshot of where you left it and a GB/GBC/GBA
   badge, recently played first. Search, system filters and favourites. "Continue playing" at the top

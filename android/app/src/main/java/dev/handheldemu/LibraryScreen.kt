@@ -31,7 +31,12 @@ class LibraryScreen(
     private val onResume: (Game) -> Unit,
     private val onAdd: () -> Unit,
     private val onSettings: () -> Unit,
+    private val onPickFolder: () -> Unit,
+    private val onOpenFile: () -> Unit,
 ) {
+    /** The screen's root, so tips can be shown over it. */
+    lateinit var root: FrameLayout
+        private set
     private var query = ""
     private var filter = "All"
     private var shown: List<Game> = emptyList()
@@ -39,6 +44,8 @@ class LibraryScreen(
     private lateinit var list: ListView
     private lateinit var header: LinearLayout
     private lateinit var empty: TextView
+    private lateinit var welcome: View
+    private lateinit var fab: View
     private lateinit var progress: ProgressBar
     private lateinit var search: EditText
     private lateinit var chips: LinearLayout
@@ -65,7 +72,7 @@ class LibraryScreen(
     }
 
     fun build(): View {
-        val root = FrameLayout(activity).apply {
+        root = FrameLayout(activity).apply {
             background = GradientDrawable().apply {
                 gradientType = GradientDrawable.RADIAL_GRADIENT
                 gradientRadius = activity.resources.displayMetrics.widthPixels * 0.9f
@@ -132,16 +139,19 @@ class LibraryScreen(
             gravity = Gravity.CENTER
             setPadding(px(32), px(32), px(32), px(32))
         }
+        welcome = emptyLibraryHelp()
         column.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         column.addView(empty, LinearLayout.LayoutParams(-1, 0, 1f))
+        column.addView(welcome, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        root.addView(Ui.text(activity, "＋  Add games", 15f, android.graphics.Color.WHITE, bold = true).apply {
+        fab = Ui.text(activity, "＋  Add games", 15f, android.graphics.Color.WHITE, bold = true).apply {
             gravity = Gravity.CENTER
             setPadding(px(20), px(14), px(20), px(14))
             background = Ui.rounded(Ui.PURPLE, px(18).toFloat())
             elevation = px(6).toFloat()
             setOnClickListener { onAdd() }
-        }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(18), px(22)) })
+        }
+        root.addView(fab, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(18), px(22)) })
 
         refresh()
         return root
@@ -167,9 +177,11 @@ class LibraryScreen(
         search.hint = if (total > 0) "Search $total games" else "Search games"
         val isEmpty = shown.isEmpty()
         list.visibility = if (isEmpty) View.GONE else View.VISIBLE
-        empty.visibility = if (isEmpty) View.VISIBLE else View.GONE
+        // No games at all: step-by-step help instead of a blank list.
+        welcome.visibility = if (total == 0) View.VISIBLE else View.GONE
+        fab.visibility = if (total == 0) View.GONE else View.VISIBLE
+        empty.visibility = if (isEmpty && total > 0) View.VISIBLE else View.GONE
         empty.text = when {
-            total == 0 -> activity.getString(R.string.library_empty)
             filter == "★ Favourites" && query.isEmpty() -> "No favourites yet. Tap a game, then ★ Favourite."
             query.isNotEmpty() -> "No games match \"$query\""
             else -> "No $filter games"
@@ -228,6 +240,44 @@ class LibraryScreen(
             header.addView(card, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(18), 0, px(18), px(6)) })
         }
         if (shown.isNotEmpty()) header.addView(section(if (last != null) "All games" else "${shown.size} games"))
+    }
+
+    /** Shown while the library is empty: what to do, in three steps, with big buttons. */
+    private fun emptyLibraryHelp(): View {
+        val box = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(24), px(24), px(24), px(24))
+        }
+        box.addView(Ui.text(activity, "No games yet", 22f, bold = true))
+        box.addView(Ui.text(activity, "Mnemo Emu doesn't come with any games. Here's how to add yours:", 15f, Ui.LAVENDER).apply {
+            setPadding(0, px(6), 0, px(16))
+        })
+        val steps = listOf(
+            "Put your .gb, .gbc and .gba files in one folder on your phone, for example Download/Games.",
+            "Tap \"Choose games folder\" below and pick that folder.",
+            "Your games appear here. New ones you add to the folder later show up by themselves.",
+        )
+        steps.forEachIndexed { i, step ->
+            box.addView(LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, px(12))
+                addView(Ui.text(activity, "${i + 1}", 14f, Ui.ON_GOLD, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    background = Ui.rounded(Ui.GOLD, px(13).toFloat())
+                }, LinearLayout.LayoutParams(px(26), px(26)))
+                addView(Ui.text(activity, step, 15f).apply { setPadding(px(12), px(2), 0, 0) },
+                    LinearLayout.LayoutParams(0, -2, 1f))
+            })
+        }
+        box.addView(Ui.button(activity, "Choose games folder") { onPickFolder() },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
+        box.addView(Ui.button(activity, "Open one file instead", primary = false) { onOpenFile() },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
+        box.addView(Ui.text(activity, "No games or BIOS files are included.", 12f, Ui.DIM).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, px(14), 0, 0)
+        })
+        return android.widget.ScrollView(activity).apply { addView(box) }
     }
 
     private fun section(label: String) = Ui.text(activity, label.uppercase(), 12f, Ui.DIM, bold = true).apply {

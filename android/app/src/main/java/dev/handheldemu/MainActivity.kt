@@ -72,11 +72,24 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             onResume = { playGame(it, resume = true) },
             onAdd = { showAddGames() },
             onSettings = { showLibraryMenu() },
+            onPickFolder = { pickFolder() },
+            onOpenFile = { pickRom() },
         )
         libraryScreen = screen
         title = getString(R.string.app_name)
         setContentView(screen.build())
         rescanLibrary(quiet = true)
+        if (!onboarding.welcomeSeen) onboarding.showWelcome { pickFolder() }
+        else showLibraryTip()
+    }
+
+    private val onboarding by lazy { Onboarding(this) }
+
+    private fun showLibraryTip() {
+        val screen = libraryScreen ?: return
+        if (library.all().isEmpty()) return
+        onboarding.tip(screen.root, "library", "Tap a game to play it, link it with a friend, or mark it ★ favourite. " +
+            "Your spot in each game is saved when you leave it.", Gravity.BOTTOM, bottomMargin = 70f)
     }
 
     /** Rescans the games folders on a background thread and refreshes the list. */
@@ -90,6 +103,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 scanning = false
                 libraryScreen?.setScanning(false)
                 libraryScreen?.refresh()
+                showLibraryTip()
                 if (!quiet) {
                     val msg = if (found < 0) "Could not read the games folder" else "Found $found games"
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
@@ -220,7 +234,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun showLibraryMenu() {
         val bios = if (biosFile().exists()) getString(R.string.remove_bios) else getString(R.string.add_bios)
-        val items = mutableListOf("Rescan games folders", "Games folders…", bios, "About", "Open one file…")
+        val items = mutableListOf("Rescan games folders", "Games folders…", bios, "About", "Open one file…",
+            "Show the welcome and tips again")
         AlertDialog.Builder(this)
             .setTitle("Settings")
             .setItems(items.toTypedArray()) { _, which ->
@@ -240,6 +255,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     3 -> AlertDialog.Builder(this).setTitle(getString(R.string.app_name))
                         .setMessage(getString(R.string.intro)).setPositiveButton("OK", null).show()
                     4 -> pickRom()
+                    5 -> { onboarding.reset(); onboarding.showWelcome { pickFolder() } }
                 }
             }
             .show()
@@ -384,6 +400,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         root.addView(pad, FrameLayout.LayoutParams(-1, -1))
         rootLayout = root
         editBar = null
+        if (netPlay == null) onboarding.tip(root, "game",
+            "Hold ⟲ REW to go back a few seconds. Tap FF for 4× speed. " +
+                "Tap ☰ MENU to save, load, change the controls or screen, and quit.", Gravity.CENTER)
         surface = sv
         gamepad = pad
         setContentView(root)
