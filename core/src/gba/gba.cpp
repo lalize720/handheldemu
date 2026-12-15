@@ -56,6 +56,7 @@ bool Gba::loadRom(const std::vector<uint8_t>& rom) {
     }
     rom_ = rom;
     backup_.detect(rom_);
+    rtc_.detect(rom_);
     loaded_ = true;
     reset();
     return true;
@@ -138,6 +139,12 @@ uint32_t Gba::openBus() const {
 
 uint32_t Gba::romRead(uint32_t addr, int size) const {
     uint32_t off = addr & 0x01FFFFFF;
+    if (rtc_.handles(off) && rtc_.readable()) {
+        uint32_t v = rtc_.read(off);
+        if (size == 4) v |= uint32_t(rtc_.read(off + 2)) << 16;
+        if (size == 1) v >>= (off & 1) * 8;
+        return v & (size == 1 ? 0xFF : size == 2 ? 0xFFFF : 0xFFFFFFFF);
+    }
     if (off + size <= rom_.size()) {
         if (size == 4) return load<uint32_t>(&rom_[off]);
         if (size == 2) return load<uint16_t>(&rom_[off]);
@@ -289,6 +296,12 @@ void Gba::write32(uint32_t addr, uint32_t v, bool seq) {
         case 0x5: store<uint32_t>(&pal_[addr & 0x3FC], v); return;
         case 0x6: store<uint32_t>(&vram_[vramOffset(addr & ~3u)], v); return;
         case 0x7: store<uint32_t>(&oam_[addr & 0x3FC], v); return;
+        case 0x8:
+            if (rtc_.handles(addr & 0x01FFFFFC)) {
+                rtc_.write(addr & 0x01FFFFFC, uint16_t(v));
+                rtc_.write((addr & 0x01FFFFFC) + 2, uint16_t(v >> 16));
+            }
+            return;
         case 0xD:
             if (backup_.type() == Backup::Type::Eeprom && isEepromAddr(addr, rom_.size())) backup_.eepromWrite(uint16_t(v));
             return;
@@ -317,6 +330,9 @@ void Gba::write16(uint32_t addr, uint16_t v) {
         case 0x5: store<uint16_t>(&pal_[addr & 0x3FE], v); return;
         case 0x6: store<uint16_t>(&vram_[vramOffset(addr & ~1u)], v); return;
         case 0x7: store<uint16_t>(&oam_[addr & 0x3FE], v); return;
+        case 0x8:
+            if (rtc_.handles(addr & 0x01FFFFFE)) rtc_.write(addr & 0x01FFFFFE, v);
+            return;
         case 0xD:
             if (backup_.type() == Backup::Type::Eeprom && isEepromAddr(addr, rom_.size())) backup_.eepromWrite(v);
             return;
@@ -346,6 +362,9 @@ void Gba::write8(uint32_t addr, uint8_t v) {
             return;
         }
         case 0x7: return;  // byte writes to OAM are ignored
+        case 0x8:
+            if (rtc_.handles(addr & 0x01FFFFFF) && !(addr & 1)) rtc_.write(addr & 0x01FFFFFF, v);
+            return;
         case 0xE: case 0xF: backup_.write8(addr, v); return;
         default: return;
     }
