@@ -334,7 +334,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             contentResolver.openInputStream(uri)?.use { it.readBytes() }
         } catch (e: Exception) { null }
         if (bytes == null) {
-            Toast.makeText(this, "Could not read the file", Toast.LENGTH_LONG).show()
+            Problems.show(this, "Couldn't open the file", Problems.UNREADABLE)
             return
         }
         val header = bytes.copyOf(min(bytes.size, Library.HEADER_BYTES))
@@ -344,6 +344,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun startRom(bytes: ByteArray, name: String) {
+        Problems.archiveMessage(name)?.let { Problems.show(this, "Unzip the game first", it); return }
         try {
             val newCore = NativeCore.open(bytes, name)
             // A GBA BIOS dump is optional; without one the built-in replacement is used.
@@ -356,7 +357,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             applyCheatsNow(newCore, name)
             showGameScreen(newCore)
         } catch (e: Exception) {
-            Toast.makeText(this, e.message ?: "Could not load ROM", Toast.LENGTH_LONG).show()
+            Problems.show(this, "Couldn't start the game", Problems.romMessage(name, e.message))
         }
     }
 
@@ -400,6 +401,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         root.addView(pad, FrameLayout.LayoutParams(-1, -1))
         rootLayout = root
         editBar = null
+        // Auto-hide (on by default): a controller that is already connected hides the touch buttons
+        // from the start; touching the screen brings them back.
+        if (settings.autoHide && controllerConnected()) pad.visibility = View.GONE
         if (netPlay == null) onboarding.tip(root, "game",
             "Hold ⟲ REW to go back a few seconds. Tap FF for 4× speed. " +
                 "Tap ☰ MENU to save, load, change the controls or screen, and quit.", Gravity.CENTER)
@@ -466,7 +470,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         } catch (e: Exception) {
             c2?.close()
             c1?.close()
-            Toast.makeText(this, e.message ?: "Could not link these games", Toast.LENGTH_LONG).show()
+            Problems.show(this, "Couldn't link the games", Problems.romMessage("one of the games", e.message))
         }
     }
 
@@ -499,7 +503,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val server = try {
             java.net.ServerSocket().apply { reuseAddress = true; bind(java.net.InetSocketAddress(NetLink.PORT)) }
         } catch (e: Exception) {
-            Toast.makeText(this, "Could not start hosting: ${e.message}", Toast.LENGTH_LONG).show()
+            Problems.show(this, "Couldn't start hosting", Problems.networkMessage(e))
             return
         }
         hostServer = server
@@ -608,7 +612,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             stopAnnouncing()
             linkDialog?.dismiss()
             if (!cancelled)
-                Toast.makeText(this, "Wi‑Fi link failed: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+                Problems.show(this, "Wi‑Fi link didn't start", Problems.networkMessage(e))
         }
     }
 
@@ -653,9 +657,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             link.startPlaying()
             netPlay = NetPlay(link, localPlayer) { reason ->
                 if (netPlay?.link === link) {
-                    Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
                     stopGame()
                     showStartScreen()
+                    Problems.show(this, "Link ended", "$reason. Anything either of you saved in the game is kept " +
+                        "on your own phone.")
                 }
             }
             showGameScreen(if (localPlayer == 0) c1 else c2)
@@ -663,7 +668,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             link.close()
             c2?.close()
             c1?.close()
-            Toast.makeText(this, e.message ?: "Could not link these games", Toast.LENGTH_LONG).show()
+            Problems.show(this, "Couldn't link the games", Problems.romMessage("one of the games", e.message))
         }
     }
 
@@ -676,7 +681,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val codes = cheatList(name).activeCodes
         if (codes.isEmpty()) return
         val error = c.setCheats(codes)
-        if (error.isNotEmpty()) Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+        if (error.isNotEmpty()) Toast.makeText(this, Problems.cheatMessage(error), Toast.LENGTH_LONG).show()
     }
 
     /** The game the cheats menu works on: the one with the controls. */
@@ -755,7 +760,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 val name = nameField.text.toString().trim().ifEmpty { code.lineSequence().first() }
                 val error = if (code.isEmpty()) "Type the cheat's code" else target.checkCheat(code)
                 if (error.isNotEmpty()) {
-                    Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, if (code.isEmpty()) error else Problems.cheatMessage(error), Toast.LENGTH_LONG).show()
                     next = { editCheat(target, list, index, nameField.text.toString(), codeField.text.toString()) }
                 } else if (existing == null) {
                     list.cheats.add(Cheat(name, code, enabled = true))
@@ -1068,6 +1073,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             settings.quickSaveButtons = !settings.quickSaveButtons
             gamepad?.relayout()
         }
+        rows += ((if (settings.vibrate) "✓ " else "    ") + "Vibrate when on-screen buttons are pressed") to {
+            settings.vibrate = !settings.vibrate
+        }
         rows += ((if (settings.autoHide) "✓ " else "    ") + "Hide on-screen buttons while using a controller") to {
             settings.autoHide = !settings.autoHide
             if (!settings.autoHide) gamepad?.visibility = View.VISIBLE
@@ -1212,6 +1220,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     // ------------------------------------------------------------ physical controllers / keyboards
+
+    private fun controllerConnected(): Boolean = InputDevice.getDeviceIds().any { id ->
+        val d = InputDevice.getDevice(id) ?: return@any false
+        !d.isVirtual && (d.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD ||
+            d.sources and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK)
+    }
 
     private fun usedController(event: android.view.InputEvent) {
         lastInputDevice = event.device

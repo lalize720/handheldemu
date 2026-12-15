@@ -99,10 +99,10 @@ class LibraryScreen(
         bar.addView(progress, LinearLayout.LayoutParams(px(26), px(26)).apply { rightMargin = px(8) })
         bar.addView(Ui.text(activity, "⚙", 18f, Ui.LAVENDER).apply {
             gravity = Gravity.CENTER
-            background = Ui.rounded(0x10FFFFFF, px(10).toFloat())
+            background = Ui.rounded(0x10FFFFFF, px(12).toFloat())
             contentDescription = "Settings"
             setOnClickListener { onSettings() }
-        }, LinearLayout.LayoutParams(px(38), px(38)))
+        }, LinearLayout.LayoutParams(px(48), px(48)))
         column.addView(bar)
 
         search = EditText(activity).apply {
@@ -159,7 +159,9 @@ class LibraryScreen(
 
     private fun updateColumns(width: Int) {
         val dpWidth = width / activity.resources.displayMetrics.density
-        val c = max(2, (dpWidth / 170).toInt())
+        // Big system fonts get wider cards (one column on narrow phones) so titles stay readable.
+        val fs = Ui.fontScale(activity)
+        val c = max(if (fs >= 1.6f && dpWidth < 420) 1 else 2, (dpWidth / (170 * maxOf(1f, fs))).toInt())
         if (c != columns) { columns = c; adapter.notifyDataSetChanged() }
     }
 
@@ -198,7 +200,10 @@ class LibraryScreen(
         for (o in options) {
             val on = o == filter
             chips.addView(Ui.text(activity, o, 13f, if (on) Ui.ON_GOLD else Ui.LAVENDER, bold = on).apply {
-                setPadding(px(14), px(6), px(14), px(6))
+                setPadding(px(16), px(9), px(16), px(9))
+                minHeight = px(40)
+                gravity = Gravity.CENTER
+                contentDescription = "Show " + when (o) { "All" -> "all games"; "★ Favourites" -> "favourites"; else -> "$o games" }
                 background = Ui.rounded(if (on) Ui.GOLD else 0, px(20).toFloat(), if (on) Ui.GOLD else Ui.LINE, px(1))
                 setOnClickListener { filter = o; refresh() }
             }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = px(8) })
@@ -232,7 +237,7 @@ class LibraryScreen(
             }, LinearLayout.LayoutParams(0, -2, 1f))
             val resume = Saves.resumeState(activity, last.fileName).exists()
             info.addView(Ui.text(activity, if (resume) "▶  Resume" else "▶  Play", 13f, Ui.ON_GOLD, bold = true).apply {
-                setPadding(px(16), px(9), px(16), px(9))
+                setPadding(px(18), px(12), px(18), px(12))
                 background = Ui.rounded(Ui.GOLD, px(12).toFloat())
                 setOnClickListener { onResume(last) }
             })
@@ -264,7 +269,7 @@ class LibraryScreen(
                 addView(Ui.text(activity, "${i + 1}", 14f, Ui.ON_GOLD, bold = true).apply {
                     gravity = Gravity.CENTER
                     background = Ui.rounded(Ui.GOLD, px(13).toFloat())
-                }, LinearLayout.LayoutParams(px(26), px(26)))
+                }, (px(26) * maxOf(1f, Ui.fontScale(activity))).toInt().let { LinearLayout.LayoutParams(it, it) })
                 addView(Ui.text(activity, step, 15f).apply { setPadding(px(12), px(2), 0, 0) },
                     LinearLayout.LayoutParams(0, -2, 1f))
             })
@@ -304,6 +309,7 @@ class LibraryScreen(
             })
         })
         setOnClickListener { onOpen(g) }
+        contentDescription = "${g.title}, ${g.system}" + if (g.favourite) ", favourite" else ""
         setOnLongClickListener { onOpen(g); true }
     }
 

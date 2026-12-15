@@ -41,6 +41,9 @@ object Ui {
         else -> Color.DKGRAY
     }
 
+    /** The system font size setting (1.0 = default). Layouts use it to give big text more room. */
+    fun fontScale(activity: Activity) = activity.resources.configuration.fontScale
+
     fun dp(view: View, v: Float) = (v * view.resources.displayMetrics.density).toInt()
     fun dp(activity: Activity, v: Float) = (v * activity.resources.displayMetrics.density).toInt()
 
@@ -66,6 +69,7 @@ object Ui {
             val p = dp(activity, 13f)
             setPadding(p, p, p, p)
             background = rounded(if (primary) GOLD else CARD, dp(activity, 14f).toFloat(), LINE, if (primary) 0 else dp(activity, 1f))
+            minHeight = dp(activity, 52f)
             isClickable = true
             setOnClickListener { onClick() }
         }
@@ -80,6 +84,8 @@ object Ui {
             background = rounded(CARD, dp(activity, 14f).toFloat(), LINE, dp(activity, 1f))
             addView(text(activity, icon, 20f).apply { gravity = Gravity.CENTER })
             addView(text(activity, label, 12f, LAVENDER).apply { gravity = Gravity.CENTER })
+            minimumHeight = dp(activity, 72f)
+            contentDescription = label.replace('\n', ' ')
             isClickable = true
             setOnClickListener { onClick() }
         }
@@ -105,7 +111,8 @@ object Ui {
                 LinearLayout.LayoutParams(dp(activity, 28f), ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(text(activity, label, 15f, color).apply { setPadding(dp(activity, 10f), 0, 0, 0) },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            if (value.isNotEmpty()) addView(text(activity, value, 13f, DIM))
+            if (value.isNotEmpty()) addView(text(activity, value, 13f, DIM).apply { maxWidth = dp(activity, 160f) })
+            minimumHeight = dp(activity, 52f)
             isClickable = true
             setOnClickListener { onClick() }
         }

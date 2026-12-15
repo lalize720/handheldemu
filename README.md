@@ -116,6 +116,11 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
 - MENU > Controls: move and resize the on-screen buttons (drag, pinch, or Smaller/Bigger; separate
   portrait and landscape layouts), change their opacity, hide them while a controller is in use,
   and set up controller buttons (saved per controller). Analog sticks work as the d-pad.
+- On-screen buttons give a short buzz when pressed (MENU > Controls to turn it off).
+- Problems (a file that isn't a game, a zip that needs unzipping, a Wi-Fi link that can't connect,
+  a cheat code that doesn't work) are explained in plain words with what to do next.
+- Large system font sizes are supported: menus have big touch targets and the library uses wider
+  cards when the font is large.
 - Physical controllers and keyboards work out of the box (keyboard: arrows, Z/X, Enter, Backspace, A/S).
 - Battery saves are written to app storage when the game is paused or closed.
 - Save states: 5 slots per game, each with a screenshot. In the menu, tap a slot, then Save or Load.

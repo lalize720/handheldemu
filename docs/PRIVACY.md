@@ -19,6 +19,7 @@ on your friend's phone is used only while you are linked.
 **Permissions:**
 - Network and Wi-Fi state: only for linking two phones on the same Wi-Fi.
 - File access: only to the folders or files you choose in the system file picker.
+- Vibration: a short buzz when you press the on-screen buttons (can be turned off).
 
 **Children:** the app isn't directed at children under 13 and collects no information
 from anyone.
