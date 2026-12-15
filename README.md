@@ -77,11 +77,14 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
 - Battery saves are written to app storage when the game is paused or closed.
 - Save states: SAVE / LOAD open a list of 5 slots per game with the time each was saved.
   On a keyboard, F2 / F4 quick-save and quick-load the current slot and 1-5 pick the slot.
+- Screen options (MENU > Screen options, saved): size (pixel perfect, fit, stretch), filter (sharp,
+  smooth, LCD grid, scanlines), colour correction that mimics the real GBC/GBA screens, and five
+  colour palettes for original Game Boy games. Changes show immediately behind the menu.
 - Fast-forward: the FF button toggles 4x speed; hold R2 on a controller or Space on a keyboard.
 
 ## Roadmap
 
 1. Try it on real devices, fix bugs found with homebrew games.
-2. Screen options (scaling, filters, colour correction).
+2. Sound accuracy check on real games.
 3. GBA polish: mosaic, the remaining pipeline quirk, speed tuning on older phones.
 4. Optional: rewind, link cable, cheats, a desktop front end.
