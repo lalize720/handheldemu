@@ -103,7 +103,7 @@ void Ppu::renderTextBg(int bg, int line, Layer& out) {
     }
 }
 
-void Ppu::renderAffineBg(int bg, Layer& out) {
+void Ppu::renderAffineBg(int bg, Layer& out, int32_t fx, int32_t fy) {
     const uint8_t* vram = gba_.vram();
     const uint8_t* pal = gba_.palette();
     uint16_t cnt = io16(0x08 + bg * 2);
@@ -114,7 +114,6 @@ void Ppu::renderAffineBg(int bg, Layer& out) {
     int tilesPerRow = size / 8;
     int a = bg - 2;
     int16_t pa = int16_t(io16(0x20 + a * 0x10)), pc = int16_t(io16(0x24 + a * 0x10));
-    int32_t fx = refX_[a], fy = refY_[a];
     for (int x = 0; x < 240; ++x, fx += pa, fy += pc) {
         int tx = fx >> 8, ty = fy >> 8;
         out.opaque[x] = false;
@@ -133,15 +132,13 @@ void Ppu::renderAffineBg(int bg, Layer& out) {
     }
 }
 
-void Ppu::renderBitmap(int mode, int line, Layer& out) {
-    (void)line;
+void Ppu::renderBitmap(int mode, Layer& out, int32_t fx, int32_t fy) {
     const uint8_t* vram = gba_.vram();
     const uint8_t* pal = gba_.palette();
     bool page1 = io16(0) & 0x10;
     int w = mode == 5 ? 160 : 240, h = mode == 5 ? 128 : 160;
     uint32_t base = (mode != 3 && page1) ? 0xA000 : 0;
     int16_t pa = int16_t(io16(0x20)), pc = int16_t(io16(0x24));
-    int32_t fx = refX_[0], fy = refY_[0];
     for (int x = 0; x < 240; ++x, fx += pa, fy += pc) {
         int tx = fx >> 8, ty = fy >> 8;
         out.opaque[x] = false;
@@ -158,8 +155,20 @@ void Ppu::renderBitmap(int mode, int line, Layer& out) {
     }
 }
 
+// Horizontal mosaic: each block of `size` pixels repeats its leftmost pixel.
+void Ppu::mosaicH(Layer& l, int size) {
+    if (size <= 1) return;
+    for (int x = 0; x < 240; ++x) {
+        int src = x - x % size;
+        l.color[x] = l.color[src];
+        l.opaque[x] = l.opaque[src];
+    }
+}
+
 void Ppu::renderObjects(int line, ObjPixel* out) {
     for (int x = 0; x < 240; ++x) out[x] = {0, 4, false, false, false};
+    uint16_t mosaic = io16(0x4C);
+    int objMosH = ((mosaic >> 8) & 0xF) + 1, objMosV = ((mosaic >> 12) & 0xF) + 1;
     const uint8_t* oam = gba_.oam();
     const uint8_t* vram = gba_.vram();
     const uint8_t* pal = gba_.palette();
@@ -184,6 +193,12 @@ void Ppu::renderObjects(int line, ObjPixel* out) {
         if (x >= 240) x -= 512;
         int row = (line - y) & 0xFF;
         if (row >= boxH) continue;
+        bool mosaicObj = a0 & 0x1000;
+        if (mosaicObj && objMosV > 1) {
+            // Vertical mosaic is aligned to the screen: sample the row at the block's top line.
+            int mrow = (line - line % objMosV - y) & 0xFF;
+            row = mrow < boxH ? mrow : 0;
+        }
 
         int tile = a2 & 0x3FF;
         if (bitmapMode && tile < 512) continue;
@@ -200,9 +215,11 @@ void Ppu::renderObjects(int line, ObjPixel* out) {
             pc = int16_t(pp[22] | pp[23] << 8);
             pd = int16_t(pp[30] | pp[31] << 8);
         }
-        for (int bx = 0; bx < boxW; ++bx) {
-            int sx = x + bx;
+        for (int bxScreen = 0; bxScreen < boxW; ++bxScreen) {
+            int sx = x + bxScreen;
             if (sx < 0 || sx >= 240) continue;
+            int bx = bxScreen;
+            if (mosaicObj && objMosH > 1) bx = std::max(0, sx - sx % objMosH - x);
             int tx, ty;
             if (affine) {
                 int dx = bx - boxW / 2, dy = row - boxH / 2;
@@ -251,24 +268,36 @@ void Ppu::renderLine(int line) {
     int mode = dispcnt & 7;
     const uint8_t* pal = gba_.palette();
 
+    // Mosaic: backgrounds with BGxCNT bit 6 set repeat the top-left pixel of each block.
+    uint16_t mosaic = io16(0x4C);
+    int mosH = (mosaic & 0xF) + 1, mosV = ((mosaic >> 4) & 0xF) + 1;
+    if (line % mosV == 0) {
+        for (int a = 0; a < 2; ++a) { mosRefX_[a] = refX_[a]; mosRefY_[a] = refY_[a]; }
+    }
+
     static Layer layers[4];
     bool bgOn[4] = {false, false, false, false};
     for (int bg = 0; bg < 4; ++bg) {
         if (!(dispcnt & (0x100 << bg))) continue;
+        bool mos = io16(0x08 + bg * 2) & 0x40;
+        int textLine = mos ? line - line % mosV : line;
+        int a = bg >= 2 ? bg - 2 : 0;
+        int32_t fx = mos ? mosRefX_[a] : refX_[a], fy = mos ? mosRefY_[a] : refY_[a];
         switch (mode) {
-            case 0: bgOn[bg] = true; renderTextBg(bg, line, layers[bg]); break;
+            case 0: bgOn[bg] = true; renderTextBg(bg, textLine, layers[bg]); break;
             case 1:
-                if (bg < 2) { bgOn[bg] = true; renderTextBg(bg, line, layers[bg]); }
-                else if (bg == 2) { bgOn[bg] = true; renderAffineBg(bg, layers[bg]); }
+                if (bg < 2) { bgOn[bg] = true; renderTextBg(bg, textLine, layers[bg]); }
+                else if (bg == 2) { bgOn[bg] = true; renderAffineBg(bg, layers[bg], fx, fy); }
                 break;
             case 2:
-                if (bg >= 2) { bgOn[bg] = true; renderAffineBg(bg, layers[bg]); }
+                if (bg >= 2) { bgOn[bg] = true; renderAffineBg(bg, layers[bg], fx, fy); }
                 break;
             case 3: case 4: case 5:
-                if (bg == 2) { bgOn[bg] = true; renderBitmap(mode, line, layers[bg]); }
+                if (bg == 2) { bgOn[bg] = true; renderBitmap(mode, layers[bg], fx, fy); }
                 break;
             default: break;
         }
+        if (bgOn[bg] && mos) mosaicH(layers[bg], mosH);
     }
     static ObjPixel obj[240];
     bool objOn = dispcnt & 0x1000;

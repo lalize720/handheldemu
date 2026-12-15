@@ -24,9 +24,13 @@ The GBA mixer clips to the hardware's 10-bit range like the real one.
 Save states are checked by `build/emu_state_test <roms...>`: it saves mid-game, restores
 into a fresh core and verifies that video and audio continue identically.
 
-GBA (jsmolka `gba-tests`, run with `tools/run_gba_tests.sh`): `arm`, `thumb`, `memory`,
-`bios`, `save/*` and `unsafe` pass, and DenSinH's `FuzzARM` finishes with no failures.
-`nes` (a CPU pipeline quirk used by the "Classic NES Series" carts) fails.
+GBA (jsmolka `gba-tests`, run with `tools/run_gba_tests.sh`): all pass, including `nes`
+(the CPU pipeline quirk the "Classic NES Series" carts rely on), and DenSinH's `FuzzARM`
+finishes with no failures. Against mGBA's test suite (`github.com/mgba-emu/suite`, built
+separately): BIOS math 615/615, timing 1562/2020, timers 530/936, timer IRQ 75/90.
+Code fetches follow the pipeline (sequential/non-sequential rules) and the cartridge
+prefetch buffer is modelled; DMA timing and the BIOS's own instruction timing (we use a
+built-in BIOS replacement) are approximate.
 `tools/gba-demo/` is a small original GBA program (built with stock clang) that
 exercises backgrounds, sprites, blending, windows, interrupts and both kinds of sound.
 
@@ -38,7 +42,7 @@ first with `tools/gba-link-test/build.sh`).
 The cartridge real-time clock (Pokemon Ruby/Sapphire/Emerald, detected from the ROM) uses
 the phone's local time; `build/emu_rtc_test` checks it.
 
-Known GBA gaps: mosaic effect, link cable, and cycle-exact timing (a few timing-sensitive games may glitch).
+Known GBA gaps: link cable between phones, and exact DMA timing (a few timing-sensitive games may still glitch).
 
 ## Layout
 
@@ -99,5 +103,5 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
 
 1. Try it on real devices, fix bugs found with homebrew games.
 2. Link cable over Wi-Fi (two phones), then over the internet.
-3. GBA polish: mosaic, the remaining pipeline quirk, speed tuning on older phones.
+3. GBA polish: DMA timing, speed tuning on older phones.
 4. Optional: rewind, link cable, cheats, a desktop front end.

@@ -193,27 +193,75 @@ int Arm7::step() {
         // r[15] holds the next instruction; LR_irq = next + 4 (SUBS PC, LR, #4 returns).
         exception(0x18, kModeIrq, r[15] + 4);
         branched_ = false;
-        return 3 + bus_.busCycles;
+        bus_.branchRefill(r[15], 4);
+        return 1 + bus_.busCycles;
     }
     if (halted) return 0;
 
     branched_ = false;
     uint32_t addr = r[15];
+    const uint32_t size = thumb() ? 2 : 4;
+    // An opcode captured before the executing instruction overwrote it (see codeWrite).
+    bool useStale = staleCount_ > 0 && staleBase_ == addr;
+    uint32_t stale = staleOps_[0];
+    if (useStale) {
+        staleOps_[0] = staleOps_[1];
+        staleBase_ += size;
+        --staleCount_;
+    } else {
+        staleCount_ = 0;
+    }
+    guardLo_ = addr + size;
+    guardHi_ = addr + 3 * size;
+    guardArmed_ = true;
     if (thumb()) {
         uint16_t op = bus_.fetch16(addr);
+        if (useStale) op = uint16_t(stale);
         pipelineOp_ = op | uint32_t(op) << 16;
         r[15] = addr + 4;
         executeThumb(op);
         if (!branched_) r[15] = addr + 2;
     } else {
         uint32_t op = bus_.fetch32(addr);
+        if (useStale) op = stale;
         pipelineOp_ = op;
         r[15] = addr + 8;
         if (condition(op >> 28)) executeArm(op);
         if (!branched_) r[15] = addr + 4;
     }
-    if (branched_) cycles_ += 2;  // pipeline refill
+    guardArmed_ = false;
+    // A code fetch after internal cycles is non-sequential.
+    if (cycles_ > 0) bus_.dataSinceFetch_ = true;
+    if (branched_) {
+        bus_.branchRefill(r[15], thumb() ? 2 : 4);
+        staleCount_ = 0;
+    }
     return cycles_ + bus_.busCycles;
+}
+
+void Arm7::captureStale() {
+    // Read the prefetched opcodes as they are before this write lands. Only the
+    // first write to each matters, so keep any already captured.
+    const bool t = thumb();
+    const uint32_t size = t ? 2 : 4;
+    guardArmed_ = false;  // the peeks below must not re-enter
+    int saved = bus_.busCycles;
+    uint32_t savedLatch = bus_.biosLatch_;
+    bus_.quietAccess_ = true;
+    auto peek = [&](uint32_t a) { return t ? uint32_t(bus_.read16(a)) : bus_.read32(a); };
+    if (staleCount_ == 0 || staleBase_ != guardLo_) {
+        staleBase_ = guardLo_;
+        staleOps_[0] = peek(guardLo_);
+        staleOps_[1] = peek(guardLo_ + size);
+        staleCount_ = 2;
+    } else if (staleCount_ == 1) {
+        staleOps_[1] = peek(guardLo_ + size);
+        staleCount_ = 2;
+    }
+    bus_.busCycles = saved;
+    bus_.biosLatch_ = savedLatch;
+    bus_.quietAccess_ = false;
+    guardArmed_ = true;
 }
 
 void Arm7::swi(uint32_t comment, uint32_t returnAddr) {

@@ -16,6 +16,7 @@ class Gba;
 class Arm7 {
 public:
     void serialize(StateIO& s);
+    void serializeV3(StateIO& s);  // fields added in state version 3
     explicit Arm7(Gba& bus) : bus_(bus) {}
     void reset(bool skipBios);
     // Executes one instruction (or handles an IRQ). Returns cycles used.
@@ -30,9 +31,23 @@ public:
     uint32_t spsr() const;
     void setSpsr(uint32_t v);
     uint32_t pcForBios() const { return r[15]; }
+    int internalCycles() const { return cycles_; }  // so far in the executing instruction
+
+    // Prefetch: the two instructions after the one executing are already fetched.
+    // If the executing instruction writes over them, the old opcodes still run
+    // (the "Classic NES Series" games rely on this). The bus calls this before a write.
+    void codeWrite(uint32_t addr, uint32_t size) {
+        if (guardArmed_ && addr < guardHi_ && addr + size > guardLo_) captureStale();
+    }
 
 private:
     Gba& bus_;
+    bool guardArmed_ = false;
+    uint32_t guardLo_ = 0, guardHi_ = 0;
+    uint32_t staleOps_[2] = {};
+    uint32_t staleBase_ = 0;
+    int staleCount_ = 0;
+    void captureStale();
     // Banked registers. Index: 0 usr/sys, 1 fiq, 2 irq, 3 svc, 4 abt, 5 und.
     uint32_t bankR13_[6] = {}, bankR14_[6] = {}, bankSpsr_[6] = {};
     uint32_t fiqR8_[5] = {}, usrR8_[5] = {};
@@ -132,6 +147,7 @@ private:
 class Ppu {
 public:
     void serialize(StateIO& s);
+    void serializeV3(StateIO& s);
     explicit Ppu(Gba& gba) : gba_(gba) {}
     void reset();
     void renderLine(int line);
@@ -145,6 +161,9 @@ private:
     Gba& gba_;
     std::array<uint32_t, 240 * 160> back_{}, front_{};
     int32_t refX_[2] = {}, refY_[2] = {};  // internal affine reference points for BG2/BG3
+    // Affine reference points at the top of the current vertical mosaic block (derived
+    // each line from refX_/refY_, so not saved in states).
+    int32_t mosRefX_[2] = {}, mosRefY_[2] = {};
 
     struct Layer {
         uint16_t color[240];
@@ -156,8 +175,9 @@ private:
         bool opaque, semiTransparent, window;
     };
     void renderTextBg(int bg, int line, Layer& out);
-    void renderAffineBg(int bg, Layer& out);
-    void renderBitmap(int mode, int line, Layer& out);
+    void renderAffineBg(int bg, Layer& out, int32_t fx, int32_t fy);
+    void renderBitmap(int mode, Layer& out, int32_t fx, int32_t fy);
+    static void mosaicH(Layer& l, int size);
     void renderObjects(int line, ObjPixel* out);
     uint16_t io16(uint32_t off) const;
 };
@@ -215,6 +235,7 @@ public:
     std::vector<uint8_t> saveState() override;
     bool loadState(const std::vector<uint8_t>& data) override;
     ~Gba() override;
+    std::string serialOutput() const override { return debugOut_; }
     bool connectLink(Core* other, bool parent) override;
     uint64_t emulatedTime() const override { return time_; }
     void beginFrame() override;
@@ -230,6 +251,10 @@ public:
     uint32_t fetch32(uint32_t addr);
     uint16_t fetch16(uint32_t addr);
     int busCycles = 0;
+    // Pipeline refill after a branch: the CPU fetches the target and the next
+    // opcode before it can execute again.
+    void branchRefill(uint32_t target, int size);
+    bool quietAccess_ = false;  // set for side-effect-free peeks
 
     void requestInterrupt(int bit);
     bool irqPending() const;      // IME set and an enabled interrupt is flagged
@@ -269,6 +294,14 @@ private:
     uint32_t biosLatch_ = 0;
     bool intrWaitActive_ = false;
 
+    // mGBA-compatible debug output (homebrew/test ROMs): enable by writing C0DE to
+    // 0x04FFF780, put text at 0x04FFF600, write flags | 0x100 to 0x04FFF700 to print.
+    std::string debugOut_;
+    std::array<char, 0x100> debugBuf_{};
+    bool debugEnabled_ = false;
+    void debugWrite8(uint32_t off, uint8_t v);
+    void debugWrite16(uint32_t off, uint16_t v);
+
     // Serial port / link cable (not saved in states)
     Gba* link_ = nullptr;
     bool linkParent_ = true;
@@ -302,10 +335,37 @@ private:
 
     int waitN_[16] = {}, waitS_[16] = {};  // per address region (addr >> 24)
     bool prefetch_ = false;
+    // Code-fetch timing. Fetches run two opcodes ahead of execution (the
+    // pipeline); a fetch is sequential only if it follows the previous fetch
+    // with no data access in between. With WAITCNT prefetch on, the cartridge
+    // prefetch buffer (8 halfwords) fills while the CPU is not using the ROM bus.
+    static constexpr uint32_t kNoAddr = 0xFFFFFFFFu;
+    int codeCost(uint32_t a, int size, bool forceN = false);
+    void noteData(int region) {
+        if (quietAccess_) return;
+        dataSinceFetch_ = true;
+        if (region >= 8 && region <= 0xD) {  // ROM data access stops the prefetcher
+            romDataThisStep_ = true;
+            pfAddr_ = kNoAddr; pfCount_ = 0; pfFill_ = 0;
+        }
+    }
+    uint32_t lastFetch_ = kNoAddr;
+    bool dataSinceFetch_ = true;
+    uint32_t pfAddr_ = kNoAddr;
+    int pfCount_ = 0, pfFill_ = 0;
+    int busyCycles_ = 0;
+    bool romDataThisStep_ = false;
 
     void tick(int cycles);
     void step();  // one CPU instruction (or a short halted wait) plus its cycles
     void tickTimers(int cycles);
+    // Timers are brought up to date mid-instruction when the CPU touches their
+    // registers, so a read sees the count at that exact cycle.
+    int timerSynced_ = 0;
+    void syncTimers();
+    // A newly raised interrupt reaches the CPU a few cycles later.
+    uint64_t irqReadyTime_ = 0;
+    bool inStep_ = false;
     void timerOverflow(int n, int times);
     void updateWaitStates();
     void dmaTrigger(int timing);  // 1 = VBlank, 2 = HBlank, 3 = special

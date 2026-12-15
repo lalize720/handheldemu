@@ -1,6 +1,5 @@
 // GBA system: memory map, I/O registers, interrupts, timers, DMA and video timing.
 #include "gba.h"
-
 #include <algorithm>
 #include <cstring>
 
@@ -103,8 +102,17 @@ void Gba::reset() {
 
 // ------------------------------------------------------------------ interrupts
 
+// A timer starts counting a couple of cycles after it is enabled, and an
+// interrupt reaches the CPU a few cycles after its IF bit is set.
+constexpr int kTimerStartDelay = 2;
+constexpr int kIrqDelay = 4;
+
 void Gba::requestInterrupt(int bit) {
     uint16_t flags = load<uint16_t>(&io_[0x202]);
+    if (!(flags & (1u << bit))) {
+        uint64_t now = time_ + (inStep_ ? uint64_t(cpu_.internalCycles() + busCycles) : 0);
+        irqReadyTime_ = now + uint64_t(kIrqDelay);
+    }
     store<uint16_t>(&io_[0x202], uint16_t(flags | (1u << bit)));
 }
 
@@ -112,7 +120,7 @@ bool Gba::interruptRaised() const {
     return (load<uint16_t>(&io_[0x200]) & load<uint16_t>(&io_[0x202]) & 0x3FFF) != 0;
 }
 
-bool Gba::irqPending() const { return (io_[0x208] & 1) && interruptRaised(); }
+bool Gba::irqPending() const { return (io_[0x208] & 1) && interruptRaised() && time_ >= irqReadyTime_; }
 
 // ------------------------------------------------------------------ wait states
 
@@ -172,6 +180,7 @@ uint32_t Gba::read32(uint32_t addr, bool seq) {
             break;
         default: busCycles += waitN_[region];
     }
+    noteData(region);
     switch (addr >> 24) {
         case 0x0:
             if (addr >= 0x4000) return openBus();
@@ -196,6 +205,7 @@ uint32_t Gba::read32(uint32_t addr, bool seq) {
 uint16_t Gba::read16(uint32_t addr, bool seq) {
     int region = (addr >> 24) & 0xF;
     busCycles += (seq && region >= 8) ? waitS_[region] : waitN_[region];
+    noteData(region);
     switch (addr >> 24) {
         case 0x0:
             if (addr >= 0x4000) return uint16_t(openBus() >> ((addr & 2) * 8));
@@ -204,6 +214,7 @@ uint16_t Gba::read16(uint32_t addr, bool seq) {
         case 0x2: return load<uint16_t>(&ewram_[addr & 0x3FFFE]);
         case 0x3: return load<uint16_t>(&iwram_[addr & 0x7FFE]);
         case 0x4:
+            if ((addr & 0xFFFFFF) == 0xFFF780 && debugEnabled_) return 0x1DEA;
             if ((addr & 0xFFFFFF) >= 0x400) return uint16_t(openBus());
             return readIo16(addr & 0x3FE);
         case 0x5: return load<uint16_t>(&pal_[addr & 0x3FE]);
@@ -220,6 +231,7 @@ uint16_t Gba::read16(uint32_t addr, bool seq) {
 uint8_t Gba::read8(uint32_t addr) {
     int region = (addr >> 24) & 0xF;
     busCycles += waitN_[region];
+    noteData(region);
     switch (addr >> 24) {
         case 0x0:
             if (addr >= 0x4000) return uint8_t(openBus() >> ((addr & 3) * 8));
@@ -241,40 +253,84 @@ uint8_t Gba::read8(uint32_t addr) {
     }
 }
 
-uint32_t Gba::fetch32(uint32_t addr) {
-    if (addr < 0x4000) {
-        busCycles += 1;
-        biosLatch_ = load<uint32_t>(&bios_[(addr + 8) & 0x3FFC]);  // prefetched opcode
-        return load<uint32_t>(&bios_[addr & 0x3FFC]);
+int Gba::codeCost(uint32_t a, int size, bool forceN) {
+    const bool seq = !forceN && !dataSinceFetch_ && a == lastFetch_ + uint32_t(size);
+    lastFetch_ = a;
+    dataSinceFetch_ = false;
+    const int region = (a >> 24) & 0xF;
+    int cost;
+    if (a < 0x4000) {
+        cost = 1;
+    } else if (region >= 8 && region <= 0xD) {
+        const int n = waitN_[region], s = waitS_[region];
+        if (!prefetch_) {
+            cost = size == 4 ? (seq ? s : n) + s : (seq ? s : n);
+        } else if (!forceN && a == pfAddr_) {
+            // Served from the prefetch buffer, waiting for halfwords in flight.
+            // Accesses to other memory don't interrupt the prefetcher.
+            const int need = size / 2;
+            if (pfCount_ >= need) {
+                cost = 1;
+                pfCount_ -= need;
+            } else {
+                cost = std::max(1, (need - pfCount_) * s - pfFill_);
+                pfCount_ = 0;
+                pfFill_ = 0;
+            }
+            pfAddr_ = a + size;
+        } else {
+            cost = size == 4 ? n + s : n;
+            pfAddr_ = a + size;
+            pfCount_ = 0;
+            pfFill_ = 0;
+        }
+    } else if (size == 4 && (region == 0x2 || region == 0x5 || region == 0x6)) {
+        cost = waitN_[region] * 2;  // 16-bit bus
+    } else {
+        cost = waitN_[region];
     }
-    int region = (addr >> 24) & 0xF;
-    if (region >= 8 && region <= 0xD && prefetch_) {
-        // The prefetch buffer hides most ROM wait states in straight-line code.
-        int saved = busCycles;
-        uint32_t v = read32(addr, true);
-        busCycles = saved + 2;
-        return v;
-    }
-    return read32(addr, true);
+    busyCycles_ += cost;
+    return cost;
 }
 
-uint16_t Gba::fetch16(uint32_t addr) {
+void Gba::branchRefill(uint32_t target, int size) {
+    busCycles += codeCost(target, size, true);
+    busCycles += codeCost(target + size, size);
+}
+
+// The opcode at addr was fetched earlier (pipeline); the bus is now busy
+// fetching two opcodes ahead, and that is what this instruction pays for.
+uint32_t Gba::fetch32(uint32_t addr) {
+    uint32_t v;
+    int saved = busCycles;
     if (addr < 0x4000) {
-        busCycles += 1;
+        biosLatch_ = load<uint32_t>(&bios_[(addr + 8) & 0x3FFC]);  // prefetched opcode
+        v = load<uint32_t>(&bios_[addr & 0x3FFC]);
+    } else {
+        quietAccess_ = true;
+        v = read32(addr);
+        quietAccess_ = false;
+    }
+    busCycles = saved + codeCost(addr + 8, 4);
+    return v;
+}
+uint16_t Gba::fetch16(uint32_t addr) {
+    uint16_t v;
+    int saved = busCycles;
+    if (addr < 0x4000) {
         biosLatch_ = load<uint32_t>(&bios_[(addr + 4) & 0x3FFC]);
-        return load<uint16_t>(&bios_[addr & 0x3FFE]);
+        v = load<uint16_t>(&bios_[addr & 0x3FFE]);
+    } else {
+        quietAccess_ = true;
+        v = read16(addr);
+        quietAccess_ = false;
     }
-    int region = (addr >> 24) & 0xF;
-    if (region >= 8 && region <= 0xD && prefetch_) {
-        int saved = busCycles;
-        uint16_t v = read16(addr, true);
-        busCycles = saved + 1;
-        return v;
-    }
-    return read16(addr, true);
+    busCycles = saved + codeCost(addr + 4, 2);
+    return v;
 }
 
 void Gba::write32(uint32_t addr, uint32_t v, bool seq) {
+    cpu_.codeWrite(addr & ~3u, 4);
     int region = (addr >> 24) & 0xF;
     switch (region) {
         case 0x2: case 0x5: case 0x6: busCycles += waitN_[region] * 2; break;
@@ -283,12 +339,13 @@ void Gba::write32(uint32_t addr, uint32_t v, bool seq) {
             break;
         default: busCycles += waitN_[region];
     }
+    noteData(region);
     switch (addr >> 24) {
         case 0x2: store<uint32_t>(&ewram_[addr & 0x3FFFC], v); return;
         case 0x3: store<uint32_t>(&iwram_[addr & 0x7FFC], v); return;
         case 0x4: {
             uint32_t off = addr & 0xFFFFFC;
-            if (off >= 0x400) return;
+            if (off >= 0x400) { debugWrite16(off, uint16_t(v)); debugWrite16(off + 2, uint16_t(v >> 16)); return; }
             if (off == 0xA0 || off == 0xA4) { apu_.fifoWrite((off - 0xA0) / 4, v); return; }
             writeIo16(off, uint16_t(v));
             writeIo16(off + 2, uint16_t(v >> 16));
@@ -312,14 +369,16 @@ void Gba::write32(uint32_t addr, uint32_t v, bool seq) {
 }
 
 void Gba::write16(uint32_t addr, uint16_t v) {
+    cpu_.codeWrite(addr & ~1u, 2);
     int region = (addr >> 24) & 0xF;
     busCycles += waitN_[region];
+    noteData(region);
     switch (addr >> 24) {
         case 0x2: store<uint16_t>(&ewram_[addr & 0x3FFFE], v); return;
         case 0x3: store<uint16_t>(&iwram_[addr & 0x7FFE], v); return;
         case 0x4: {
             uint32_t off = addr & 0xFFFFFE;
-            if (off >= 0x400) return;
+            if (off >= 0x400) { debugWrite16(off, v); return; }
             if (off >= 0xA0 && off < 0xA8) {
                 store<uint16_t>(&io_[off], v);
                 if (off & 2) apu_.fifoWrite((off - 0xA0) / 4, load<uint32_t>(&io_[off & ~3u]));
@@ -343,14 +402,16 @@ void Gba::write16(uint32_t addr, uint16_t v) {
 }
 
 void Gba::write8(uint32_t addr, uint8_t v) {
+    cpu_.codeWrite(addr, 1);
     int region = (addr >> 24) & 0xF;
     busCycles += waitN_[region];
+    noteData(region);
     switch (addr >> 24) {
         case 0x2: ewram_[addr & 0x3FFFF] = v; return;
         case 0x3: iwram_[addr & 0x7FFF] = v; return;
         case 0x4: {
             uint32_t off = addr & 0xFFFFFF;
-            if (off >= 0x400) return;
+            if (off >= 0x400) { debugWrite8(off, v); return; }
             writeIo8(off, v);
             return;
         }
@@ -389,7 +450,9 @@ uint8_t Gba::readIo8(uint32_t off) const {
         }
         case 0x006: return uint8_t(vcount_);
         case 0x007: return 0;
-        case 0x100: case 0x104: case 0x108: case 0x10C: return uint8_t(timers_[(off - 0x100) / 4].counter);
+        case 0x100: case 0x104: case 0x108: case 0x10C:
+            const_cast<Gba*>(this)->syncTimers();
+            return uint8_t(timers_[(off - 0x100) / 4].counter);
         case 0x101: case 0x105: case 0x109: case 0x10D: return uint8_t(timers_[(off - 0x100) / 4].counter >> 8);
         case 0x130: return uint8_t(~buttons_);
         case 0x131: return uint8_t((~buttons_ >> 8) & 0x03);
@@ -439,6 +502,7 @@ void Gba::writeIo8(uint32_t off, uint8_t v) {
         return;
     }
     if (off >= 0x100 && off < 0x110) {
+        syncTimers();
         int n = (off - 0x100) / 4;
         Timer& t = timers_[n];
         switch (off & 3) {
@@ -447,7 +511,7 @@ void Gba::writeIo8(uint32_t off, uint8_t v) {
             case 2: {
                 bool wasOn = t.control & 0x80;
                 t.control = v;
-                if (!wasOn && (v & 0x80)) { t.counter = t.reload; t.prescaleAcc = 0; }
+                if (!wasOn && (v & 0x80)) { t.counter = t.reload; t.prescaleAcc = -kTimerStartDelay; }
                 break;
             }
             default: break;
@@ -546,12 +610,21 @@ void Gba::timerOverflow(int n, int times) {
     }
 }
 
+void Gba::syncTimers() {
+    int now = cpu_.internalCycles() + busCycles;
+    if (now > timerSynced_) {
+        tickTimers(now - timerSynced_);
+        timerSynced_ = now;
+    }
+}
+
 void Gba::tickTimers(int cycles) {
     static const int prescale[4] = {1, 64, 256, 1024};
     for (int n = 0; n < 4; ++n) {
         Timer& t = timers_[n];
         if (!(t.control & 0x80) || (n > 0 && (t.control & 0x04))) continue;
         t.prescaleAcc += cycles;
+        if (t.prescaleAcc < 0) continue;  // still in the start-up delay
         int p = prescale[t.control & 3];
         int ticks = t.prescaleAcc / p;
         t.prescaleAcc %= p;
@@ -576,7 +649,8 @@ void Gba::tickTimers(int cycles) {
 void Gba::tick(int cycles) {
     time_ += uint64_t(cycles);
     if (sioCycles_ > 0 && (sioCycles_ -= cycles) <= 0) { sioCycles_ = 0; sioFinish(); }
-    tickTimers(cycles);
+    tickTimers(std::max(0, cycles - timerSynced_));
+    timerSynced_ = 0;
     apu_.tick(cycles);
     while (cycles > 0) {
         int target = lineCycles_ < kHblankStart ? kHblankStart : kCyclesPerLine;
@@ -619,11 +693,24 @@ void Gba::runUntil(uint64_t time) {
 }
 
 void Gba::step() {
+    inStep_ = true;
+    busyCycles_ = 0;
+    romDataThisStep_ = false;
     int c = cpu_.step();
+    inStep_ = false;
     if (cpu_.halted && c == 0) {
         // Skip ahead while halted, a few cycles at a time.
         int toEvent = (lineCycles_ < kHblankStart ? kHblankStart : kCyclesPerLine) - lineCycles_;
         c = std::max(1, std::min(toEvent, 64));
+    }
+    if (prefetch_ && pfAddr_ != kNoAddr && !romDataThisStep_ && c > busyCycles_ && pfCount_ < 8) {
+        // The prefetcher uses the cycles the CPU spent off the ROM bus.
+        const int s = waitS_[(pfAddr_ >> 24) & 0xF];
+        pfFill_ += c - busyCycles_;
+        int extra = std::min(8 - pfCount_, pfFill_ / s);
+        pfCount_ += extra;
+        pfFill_ -= extra * s;
+        if (pfCount_ >= 8) pfFill_ = 0;
     }
     tick(c);
 }
@@ -745,6 +832,26 @@ void Gba::sioFinish() {
         }
         if (peerReady) sioRaise(*peer);
         sioRaise(*this);
+    }
+}
+
+// ------------------------------------------------------------------ debug output
+
+void Gba::debugWrite8(uint32_t off, uint8_t v) {
+    if (off >= 0xFFF600 && off < 0xFFF700) debugBuf_[off - 0xFFF600] = char(v);
+}
+
+void Gba::debugWrite16(uint32_t off, uint16_t v) {
+    if (off >= 0xFFF600 && off < 0xFFF700) {
+        debugWrite8(off, uint8_t(v));
+        debugWrite8(off + 1, uint8_t(v >> 8));
+    } else if (off == 0xFFF780) {
+        debugEnabled_ = v == 0xC0DE;
+    } else if (off == 0xFFF700 && debugEnabled_ && (v & 0x100)) {
+        size_t n = 0;
+        while (n < debugBuf_.size() && debugBuf_[n]) ++n;
+        if (debugOut_.size() < (1u << 20)) debugOut_.append(debugBuf_.data(), n).push_back('\n');
+        debugBuf_.fill(0);
     }
 }
 

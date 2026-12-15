@@ -10,7 +10,7 @@ BIN=${BIN:-build/emu_headless}
 PASS_MD5=e5a7feb6daccdd4f2b5e7e7a114aff8b
 tmp=$(mktemp -d)
 fail=0
-for t in arm/arm thumb/thumb memory/memory bios/bios save/none save/sram save/flash64 save/flash128 unsafe/unsafe; do
+for t in arm/arm thumb/thumb memory/memory nes/nes bios/bios save/none save/sram save/flash64 save/flash128 unsafe/unsafe; do
     "$BIN" "$ROMS/$t.gba" 120 "$tmp/out.ppm" >/dev/null 2>&1 || true
     if [ "$(md5sum < "$tmp/out.ppm" | cut -d' ' -f1)" = "$PASS_MD5" ]; then
         echo "PASS  $t"
