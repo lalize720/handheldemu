@@ -44,6 +44,11 @@ class ControlSettings(context: Context) {
         get() = prefs.getBoolean("autoHide", true)
         set(value) = prefs.edit().putBoolean("autoHide", value).apply()
 
+    /** Show SAVE and LOAD on screen (quick-save to the current slot) as well as in the menu. */
+    var quickSaveButtons: Boolean
+        get() = prefs.getBoolean("quickSaveButtons", false)
+        set(value) = prefs.edit().putBoolean("quickSaveButtons", value).apply()
+
     /** How many seconds rewind can go back; 0 turns rewind off. */
     var rewindSeconds: Int
         get() = prefs.getInt("rewindSeconds", 10)

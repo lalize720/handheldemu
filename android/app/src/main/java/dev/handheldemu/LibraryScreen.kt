@@ -1,146 +1,178 @@
 package dev.handheldemu
 
 import android.app.Activity
-import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.TextWatcher
+import android.text.format.DateUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
-import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ProgressBar
 import android.widget.TextView
-import java.text.DateFormat
-import java.util.Date
+import kotlin.math.max
 
 /**
- * The start screen: a searchable list of the player's games, recently played first.
+ * The start screen: a "Continue playing" card, then a grid of the player's games with the
+ * screenshot of where they left each one. Search, system filters and favourites.
  * All actions go back to [MainActivity] through the callbacks.
  */
 class LibraryScreen(
     private val activity: Activity,
     private val library: Library,
-    private val onPlay: (Game) -> Unit,
-    private val onLongPress: (Game) -> Unit,
-    private val onAddFolder: () -> Unit,
-    private val onOpenFile: () -> Unit,
-    private val onMore: () -> Unit,
+    private val onOpen: (Game) -> Unit,
+    private val onResume: (Game) -> Unit,
+    private val onAdd: () -> Unit,
+    private val onSettings: () -> Unit,
 ) {
-    private val dp = activity.resources.displayMetrics.density
     private var query = ""
+    private var filter = "All"
     private var shown: List<Game> = emptyList()
+    private var columns = 2
     private lateinit var list: ListView
+    private lateinit var header: LinearLayout
     private lateinit var empty: TextView
     private lateinit var progress: ProgressBar
-    private lateinit var count: TextView
+    private lateinit var search: EditText
+    private lateinit var chips: LinearLayout
 
     private val adapter = object : BaseAdapter() {
-        override fun getCount() = shown.size
-        override fun getItem(position: Int) = shown[position]
+        override fun getCount() = (shown.size + columns - 1) / columns
+        override fun getItem(position: Int) = position
         override fun getItemId(position: Int) = position.toLong()
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val row = (convertView as? LinearLayout) ?: makeRow()
-            val g = shown[position]
-            val badge = row.getChildAt(0) as TextView
-            val texts = row.getChildAt(1) as LinearLayout
-            badge.text = g.system
-            (badge.background as GradientDrawable).setColor(systemColor(g.system))
-            (texts.getChildAt(0) as TextView).text = g.title
-            val played = if (g.lastPlayed > 0)
-                "Played " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(g.lastPlayed)) else "Not played yet"
-            (texts.getChildAt(1) as TextView).text = "$played  ·  ${g.fileName}"
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(px(18), 0, px(18), px(12))
+            }
+            val width = (list.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels)
+            val cell = (width - px(36) - px(12) * (columns - 1)) / columns
+            for (i in 0 until columns) {
+                val index = position * columns + i
+                val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) leftMargin = px(12) }
+                if (index < shown.size) row.addView(card(shown[index], cell), lp)
+                else row.addView(View(activity), lp)
+            }
             return row
         }
     }
 
     fun build(): View {
-        val root = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(BG)
+        val root = FrameLayout(activity).apply {
+            background = GradientDrawable().apply {
+                gradientType = GradientDrawable.RADIAL_GRADIENT
+                gradientRadius = activity.resources.displayMetrics.widthPixels * 0.9f
+                setGradientCenter(0.3f, 0f)
+                colors = intArrayOf(0xFF3A2A7A.toInt(), Ui.NAVY)
+            }
         }
+        val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(column, FrameLayout.LayoutParams(-1, -1))
 
-        // Title bar
+        // Title bar: icon, name, scan spinner, settings.
         val bar = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(px(16), px(12), px(8), px(4))
+            setPadding(px(18), px(14), px(14), px(6))
         }
-        bar.addView(TextView(activity).apply {
-            text = activity.getString(R.string.app_name)
-            textSize = 24f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+        bar.addView(ImageView(activity).apply {
+            setImageDrawable(activity.applicationInfo.loadIcon(activity.packageManager))
+        }, LinearLayout.LayoutParams(px(36), px(36)))
+        bar.addView(Ui.text(activity, activity.getString(R.string.app_name), 22f, bold = true).apply {
+            setPadding(px(10), 0, 0, 0)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        count = TextView(activity).apply { setTextColor(Color.GRAY); textSize = 13f; setPadding(0, 0, px(8), 0) }
-        bar.addView(count)
         progress = ProgressBar(activity).apply { visibility = View.GONE }
-        bar.addView(progress, LinearLayout.LayoutParams(px(28), px(28)))
-        bar.addView(smallButton("⋮") { onMore() })
-        root.addView(bar)
+        bar.addView(progress, LinearLayout.LayoutParams(px(26), px(26)).apply { rightMargin = px(8) })
+        bar.addView(Ui.text(activity, "⚙", 18f, Ui.LAVENDER).apply {
+            gravity = Gravity.CENTER
+            background = Ui.rounded(0x10FFFFFF, px(10).toFloat())
+            contentDescription = "Settings"
+            setOnClickListener { onSettings() }
+        }, LinearLayout.LayoutParams(px(38), px(38)))
+        column.addView(bar)
 
-        // Search
-        root.addView(EditText(activity).apply {
+        search = EditText(activity).apply {
             hint = "Search games"
             setSingleLine()
             setText(query)
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
+            textSize = 15f
+            setTextColor(Ui.TEXT)
+            setHintTextColor(Ui.DIM)
+            background = Ui.rounded(Ui.NAVY2, px(12).toFloat(), Ui.LINE, px(1))
+            setPadding(px(14), px(10), px(14), px(10))
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: Editable?) { query = s?.toString() ?: ""; refresh() }
             })
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            setMargins(px(12), 0, px(12), 0)
-        })
-
-        // List, or a hint when it's empty
-        list = ListView(activity).apply {
-            adapter = this@LibraryScreen.adapter
-            divider = null
-            setOnItemClickListener { _, _, pos, _ -> onPlay(shown[pos]) }
-            setOnItemLongClickListener { _, _, pos, _ -> onLongPress(shown[pos]); true }
         }
-        empty = TextView(activity).apply {
-            textSize = 15f
-            setTextColor(Color.LTGRAY)
+        column.addView(search, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(18), px(8), px(18), 0) })
+
+        chips = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(18), px(10), px(18), px(8)) }
+        column.addView(HorizontalScrollView(activity).apply { isHorizontalScrollBarEnabled = false; addView(chips) })
+
+        header = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        list = ListView(activity).apply {
+            divider = null
+            selector = android.graphics.drawable.ColorDrawable(0)
+            addHeaderView(header, null, false)
+            adapter = this@LibraryScreen.adapter
+            clipToPadding = false
+            setPadding(0, 0, 0, px(90))  // room for the Add games button
+            addOnLayoutChangeListener { v, l, _, r, _, ol, _, or_, _ -> if (r - l != or_ - ol) updateColumns(v.width) }
+        }
+        empty = Ui.text(activity, "", 15f, Ui.LAVENDER).apply {
             gravity = Gravity.CENTER
             setPadding(px(32), px(32), px(32), px(32))
         }
-        root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        root.addView(empty, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        column.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        column.addView(empty, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // Bottom buttons
-        val buttons = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(px(8), px(4), px(8), px(8))
-        }
-        val lp = { LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
-        buttons.addView(Button(activity).apply { text = "Add games folder"; setOnClickListener { onAddFolder() } }, lp())
-        buttons.addView(Button(activity).apply { text = "Open one file"; setOnClickListener { onOpenFile() } }, lp())
-        root.addView(buttons)
+        root.addView(Ui.text(activity, "＋  Add games", 15f, android.graphics.Color.WHITE, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(px(20), px(14), px(20), px(14))
+            background = Ui.rounded(Ui.PURPLE, px(18).toFloat())
+            elevation = px(6).toFloat()
+            setOnClickListener { onAdd() }
+        }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(18), px(22)) })
 
         refresh()
         return root
     }
 
+    private fun updateColumns(width: Int) {
+        val dpWidth = width / activity.resources.displayMetrics.density
+        val c = max(2, (dpWidth / 170).toInt())
+        if (c != columns) { columns = c; adapter.notifyDataSetChanged() }
+    }
+
     fun refresh() {
-        shown = library.sorted(query)
+        val all = library.sorted(query)
+        shown = when (filter) {
+            "All" -> all
+            "★ Favourites" -> all.filter { it.favourite }
+            else -> all.filter { it.system == filter }
+        }
+        buildChips()
+        buildHeader()
         adapter.notifyDataSetChanged()
         val total = library.all().size
-        count.text = if (total > 0) "$total games" else ""
+        search.hint = if (total > 0) "Search $total games" else "Search games"
         val isEmpty = shown.isEmpty()
         list.visibility = if (isEmpty) View.GONE else View.VISIBLE
         empty.visibility = if (isEmpty) View.VISIBLE else View.GONE
         empty.text = when {
             total == 0 -> activity.getString(R.string.library_empty)
-            else -> "No games match \"$query\""
+            filter == "★ Favourites" && query.isEmpty() -> "No favourites yet. Tap a game, then ★ Favourite."
+            query.isNotEmpty() -> "No games match \"$query\""
+            else -> "No $filter games"
         }
     }
 
@@ -148,42 +180,82 @@ class LibraryScreen(
         progress.visibility = if (on) View.VISIBLE else View.GONE
     }
 
-    private fun makeRow(): LinearLayout = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(px(16), px(10), px(16), px(10))
-        addView(TextView(activity).apply {
-            gravity = Gravity.CENTER
-            textSize = 12f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply { cornerRadius = px(6).toFloat() }
-        }, LinearLayout.LayoutParams(px(48), px(32)))
-        addView(LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(px(14), 0, 0, 0)
-            addView(TextView(activity).apply { textSize = 17f; setTextColor(Color.WHITE); setSingleLine() })
-            addView(TextView(activity).apply { textSize = 12f; setTextColor(Color.GRAY); setSingleLine() })
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-    }
-
-    private fun smallButton(label: String, action: () -> Unit) = Button(activity).apply {
-        text = label
-        textSize = 20f
-        setBackgroundColor(Color.TRANSPARENT)
-        setTextColor(Color.WHITE)
-        setOnClickListener { action() }
-    }
-
-    private fun px(v: Int) = (v * dp).toInt()
-
-    companion object {
-        private val BG = Color.rgb(0x1B, 0x22, 0x36)
-        fun systemColor(system: String) = when (system) {
-            "GBA" -> Color.rgb(0x5B, 0x3F, 0xB5)
-            "GBC" -> Color.rgb(0x1E, 0x88, 0x6B)
-            "GB" -> Color.rgb(0x6B, 0x7B, 0x3A)
-            else -> Color.DKGRAY
+    private fun buildChips() {
+        chips.removeAllViews()
+        val options = listOf("All", "GB", "GBC", "GBA", "★ Favourites")
+        for (o in options) {
+            val on = o == filter
+            chips.addView(Ui.text(activity, o, 13f, if (on) Ui.ON_GOLD else Ui.LAVENDER, bold = on).apply {
+                setPadding(px(14), px(6), px(14), px(6))
+                background = Ui.rounded(if (on) Ui.GOLD else 0, px(20).toFloat(), if (on) Ui.GOLD else Ui.LINE, px(1))
+                setOnClickListener { filter = o; refresh() }
+            }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = px(8) })
         }
     }
+
+    /** "Continue playing" (the last game played) and the "All games" label above the grid. */
+    private fun buildHeader() {
+        header.removeAllViews()
+        val last = if (query.isEmpty() && filter == "All") shown.firstOrNull { it.lastPlayed > 0 } else null
+        if (last != null) {
+            header.addView(section("Continue playing"))
+            val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = Ui.rounded(Ui.CARD, px(18).toFloat(), Ui.LINE, px(1))
+                clipToOutline = true
+                setOnClickListener { onOpen(last) }
+            }
+            val width = (list.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels) - px(36)
+            card.addView(Ui.picture(activity, Saves.picture(activity, last.fileName), last.system, Ui.initials(last.title), 0f),
+                LinearLayout.LayoutParams(-1, minOf((width * 0.42f).toInt(), px(220))))
+            val info = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(px(12), px(10), px(12), px(10))
+            }
+            info.addView(LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(Ui.text(activity, last.title, 15f, bold = true).apply { setSingleLine() })
+                addView(Ui.text(activity, "Played " + DateUtils.getRelativeTimeSpanString(last.lastPlayed), 12f, Ui.DIM))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            val resume = Saves.resumeState(activity, last.fileName).exists()
+            info.addView(Ui.text(activity, if (resume) "▶  Resume" else "▶  Play", 13f, Ui.ON_GOLD, bold = true).apply {
+                setPadding(px(16), px(9), px(16), px(9))
+                background = Ui.rounded(Ui.GOLD, px(12).toFloat())
+                setOnClickListener { onResume(last) }
+            })
+            card.addView(info)
+            header.addView(card, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(18), 0, px(18), px(6)) })
+        }
+        if (shown.isNotEmpty()) header.addView(section(if (last != null) "All games" else "${shown.size} games"))
+    }
+
+    private fun section(label: String) = Ui.text(activity, label.uppercase(), 12f, Ui.DIM, bold = true).apply {
+        letterSpacing = 0.08f
+        setPadding(px(18), px(10), px(18), px(8))
+    }
+
+    private fun card(g: Game, width: Int): View = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        background = Ui.rounded(Ui.CARD, px(14).toFloat(), Ui.LINE, px(1))
+        clipToOutline = true
+        addView(Ui.picture(activity, Saves.picture(activity, g.fileName), g.system, Ui.initials(g.title), 0f),
+            LinearLayout.LayoutParams(-1, (width * 0.66f).toInt()))
+        addView(LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(9), px(7), px(9), px(9))
+            addView(Ui.text(activity, (if (g.favourite) "★ " else "") + g.title, 13f, bold = true).apply {
+                setSingleLine()
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            addView(LinearLayout(activity).apply {
+                setPadding(0, px(4), 0, 0)
+                addView(Ui.badge(activity, g.system))
+            })
+        })
+        setOnClickListener { onOpen(g) }
+        setOnLongClickListener { onOpen(g); true }
+    }
+
+    private fun px(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
 }

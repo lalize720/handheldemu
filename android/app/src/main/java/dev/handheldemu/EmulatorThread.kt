@@ -241,6 +241,7 @@ class EmulatorThread(
             val message = try {
                 file.parentFile?.mkdirs()
                 file.writeBytes(core.saveState())
+                savePicture(Saves.pictureFor(file))
                 "Saved to $label"
             } catch (e: Exception) {
                 "Could not save state: ${e.message}"
@@ -255,6 +256,22 @@ class EmulatorThread(
                 else -> "The state in $label is from another game or version"
             }
             mainHandler.post { onMessage(message) }
+        }
+    }
+
+    /**
+     * Writes the last drawn frame (with the player's colour settings) as a PNG; shown in the
+     * library and next to save slots. Call on this thread, or after [shutdown].
+     */
+    fun savePicture(file: File) {
+        try {
+            file.parentFile?.mkdirs()
+            val mine = if (net?.localPlayer == 1) bitmap2 ?: bitmap else bitmap
+            val tmp = File(file.path + ".tmp")
+            tmp.outputStream().use { mine.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            tmp.renameTo(file)
+        } catch (_: Exception) {
+            // A missing screenshot only means the library shows a placeholder.
         }
     }
 
@@ -280,7 +297,7 @@ class EmulatorThread(
         val filter = screen.filter
         val canvas: Canvas = holder.lockCanvas() ?: return
         try {
-            canvas.drawColor(Color.BLACK)
+            canvas.drawColor(Ui.NAVY)
             paint.isFilterBitmap = filter == ScreenFilter.SMOOTH
             if (net != null) {
                 // Network link: show only this phone's game.

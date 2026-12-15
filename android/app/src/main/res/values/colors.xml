@@ -1,0 +1,9 @@
+<resources>
+    <!-- Keep in step with Ui.kt. -->
+    <color name="navy">#0F1532</color>
+    <color name="navy2">#171E45</color>
+    <color name="purple">#8C5AE6</color>
+    <color name="gold">#F5C850</color>
+    <color name="text">#F4EFFF</color>
+    <color name="dim">#9A94C4</color>
+</resources>

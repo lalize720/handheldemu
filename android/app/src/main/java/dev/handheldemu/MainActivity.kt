@@ -24,8 +24,6 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
-import java.text.DateFormat
-import java.util.Date
 import kotlin.math.min
 
 /**
@@ -70,11 +68,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private fun showStartScreen() {
         val screen = LibraryScreen(
             this, library,
-            onPlay = { playGame(it) },
-            onLongPress = { showGameOptions(it) },
-            onAddFolder = { pickFolder() },
-            onOpenFile = { pickRom() },
-            onMore = { showLibraryMenu() },
+            onOpen = { showGameCard(it) },
+            onResume = { playGame(it, resume = true) },
+            onAdd = { showAddGames() },
+            onSettings = { showLibraryMenu() },
         )
         libraryScreen = screen
         title = getString(R.string.app_name)
@@ -109,7 +106,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         startActivityForResult(intent, REQUEST_FOLDER)
     }
 
-    private fun playGame(game: Game) {
+    /** Starts [game]; with [resume], carries on from where the player left it (if a resume state exists). */
+    private fun playGame(game: Game, resume: Boolean = false) {
         val uri = Uri.parse(game.uri)
         val bytes = try {
             contentResolver.openInputStream(uri)?.use { it.readBytes() }
@@ -125,37 +123,85 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
         library.markPlayed(game.uri)
         startRom(bytes, game.fileName)
+        val c = core ?: return
+        val state = Saves.resumeState(this, game.fileName)
+        // The game thread hasn't started yet (it waits for the surface), so loading here is safe.
+        if (resume && state.exists() && !c.loadState(state.readBytes()))
+            Toast.makeText(this, "Couldn't resume; starting from the in-game save", Toast.LENGTH_LONG).show()
     }
 
-    private fun showGameOptions(game: Game) {
-        val hasSave = saveFileFor(game.fileName).exists()
+    /** The card shown when a game is tapped in the library: picture, Play/Resume, link options, saves. */
+    private fun showGameCard(game: Game) {
+        val hasSave = saveFileFor(game.fileName).exists() || saveFileFor(player2SaveName(game.fileName)).exists()
         val states = stateFilesFor(game.fileName)
-        val items = mutableListOf("Play", "Link with another game…", "Link with a friend's phone (Wi‑Fi)…", "Remove from list")
-        if (hasSave || states.isNotEmpty() || saveFileFor(player2SaveName(game.fileName)).exists())
-            items.add("Delete save data…")
+        val canResume = Saves.resumeState(this, game.fileName).exists()
+        val sheet = Ui.Sheet(this)
+        val pic = Ui.picture(this, Saves.picture(this, game.fileName), game.system, Ui.initials(game.title), Ui.dp(this, 14f).toFloat())
+        val m = resources.displayMetrics
+        val picHeight = minOf((minOf(m.widthPixels, Ui.dp(this, 480f)) - Ui.dp(this, 36f)) * 0.5f, m.heightPixels * 0.25f).toInt()
+        sheet.body.addView(pic, LinearLayout.LayoutParams(-1, picHeight).apply { bottomMargin = Ui.dp(this@MainActivity, 12f) })
+        sheet.add(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(Ui.text(this@MainActivity, game.title, 18f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Ui.badge(this@MainActivity, game.system))
+        })
+        val details = buildList {
+            add(if (game.lastPlayed > 0) "Played " + android.text.format.DateUtils.getRelativeTimeSpanString(game.lastPlayed) else "Not played yet")
+            val slots = Saves.slotCount(this@MainActivity, game.fileName)
+            if (slots > 0) add("$slots save state" + if (slots > 1) "s" else "")
+            if (hasSave) add("in-game save")
+        }.joinToString("  ·  ")
+        sheet.add(Ui.text(this, details, 12f, Ui.DIM), 2f)
+        sheet.add(Ui.button(this, if (canResume) "▶  Resume" else "▶  Play") { sheet.dismiss(); playGame(game, resume = canResume) }, 14f)
+        val tiles = listOf(
+            Ui.tile(this, "⇄", "Link on\nthis phone") { sheet.dismiss(); pickLinkPartner(game) },
+            Ui.tile(this, "⌁", "Link with\na friend") { sheet.dismiss(); showWifiLink(game) },
+            Ui.tile(this, if (game.favourite) "★" else "☆", if (game.favourite) "Favourite" else "Add to\nfavourites") {
+                library.setFavourite(game.uri, !game.favourite)
+                libraryScreen?.refresh()
+                sheet.dismiss()
+            },
+        )
+        sheet.add(Ui.row(this, tiles), 12f)
+        sheet.add(Ui.divider(this), 14f)
+        if (canResume) {
+            sheet.add(Ui.listRow(this, "↺", "Start from the in-game save") { sheet.dismiss(); playGame(game, resume = false) })
+            sheet.add(Ui.divider(this))
+        }
+        sheet.add(Ui.listRow(this, "⌫", "Remove from list") {
+            sheet.dismiss()
+            library.remove(game.uri)
+            libraryScreen?.refresh()
+            if (library.folders.isNotEmpty())
+                Toast.makeText(this, getString(R.string.removed_note), Toast.LENGTH_LONG).show()
+        })
+        if (hasSave || states.isNotEmpty()) {
+            sheet.add(Ui.divider(this))
+            sheet.add(Ui.listRow(this, "🗑", "Delete save data…", color = Ui.DANGER) {
+                sheet.dismiss()
+                confirmDeleteSaves(game, hasSave, states)
+            })
+        }
+        sheet.show()
+    }
+
+    /** The "Add games" button: a folder (scanned, kept up to date) or one file. */
+    private fun showAddGames() {
         AlertDialog.Builder(this)
-            .setTitle(game.title)
-            .setItems(items.toTypedArray()) { _, which ->
-                when (items[which]) {
-                    "Play" -> playGame(game)
-                    "Link with another game…" -> pickLinkPartner(game)
-                    "Link with a friend's phone (Wi‑Fi)…" -> showWifiLink(game)
-                    "Remove from list" -> {
-                        library.remove(game.uri)
-                        libraryScreen?.refresh()
-                        if (library.folders.isNotEmpty())
-                            Toast.makeText(this, getString(R.string.removed_note), Toast.LENGTH_LONG).show()
-                    }
-                    else -> confirmDeleteSaves(game, hasSave, states)
-                }
+            .setTitle("Add games")
+            .setItems(arrayOf("Choose a games folder", "Open one file")) { _, which ->
+                if (which == 0) pickFolder() else pickRom()
             }
             .show()
     }
 
     private fun confirmDeleteSaves(game: Game, hasSave: Boolean, states: List<File>) {
+        val slots = states.count { !it.name.endsWith(".resume.state") }
         val what = buildList {
-            if (hasSave || saveFileFor(player2SaveName(game.fileName)).exists()) add("the in-game save")
-            if (states.isNotEmpty()) add("${states.size} save state" + if (states.size > 1) "s" else "")
+            if (hasSave) add("the in-game save")
+            if (slots > 0) add("$slots save state" + if (slots > 1) "s" else "")
+            if (slots < states.size) add("the resume point")
         }.joinToString(" and ")
         AlertDialog.Builder(this)
             .setTitle("Delete save data?")
@@ -163,7 +209,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             .setPositiveButton("Delete") { _, _ ->
                 saveFileFor(game.fileName).delete()
                 saveFileFor(player2SaveName(game.fileName)).delete()
-                states.forEach { it.delete() }
+                states.forEach { it.delete(); Saves.pictureFor(it).delete() }
+                Saves.picture(this, game.fileName).delete()
+                libraryScreen?.refresh()
                 Toast.makeText(this, "Save data deleted", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)
@@ -172,8 +220,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun showLibraryMenu() {
         val bios = if (biosFile().exists()) getString(R.string.remove_bios) else getString(R.string.add_bios)
-        val items = mutableListOf("Rescan games folders", "Games folders…", bios, "About")
+        val items = mutableListOf("Rescan games folders", "Games folders…", bios, "About", "Open one file…")
         AlertDialog.Builder(this)
+            .setTitle("Settings")
             .setItems(items.toTypedArray()) { _, which ->
                 when (which) {
                     0 -> if (library.folders.isEmpty()) pickFolder() else rescanLibrary(quiet = false)
@@ -190,6 +239,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     }
                     3 -> AlertDialog.Builder(this).setTitle(getString(R.string.app_name))
                         .setMessage(getString(R.string.intro)).setPositiveButton("OK", null).show()
+                    4 -> pickRom()
                 }
             }
             .show()
@@ -312,8 +362,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             onButtonsChanged = { touchButtons = it }
             onAction = { action ->
                 when (action) {
-                    GamepadView.ACTION_SAVE -> showSlotPicker(save = true)
-                    GamepadView.ACTION_LOAD -> showSlotPicker(save = false)
+                    GamepadView.ACTION_SAVE -> saveToSlot(currentSlot)
+                    GamepadView.ACTION_LOAD -> loadFromSlot(currentSlot)
                     GamepadView.ACTION_FAST_FORWARD -> setFastForward(thread?.fastForward != true)
                     GamepadView.ACTION_MENU -> showMenu()
                 }
@@ -817,32 +867,23 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         thread?.requestLoadState(stateFile(slot), "slot $slot")
     }
 
-    /** Pauses the game and lists the slots with the time each was saved. */
-    private fun showSlotPicker(save: Boolean) {
-        if (linkedStatesOff()) return
-        val t = thread ?: return
-        t.paused = true
-        val format = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-        val labels = (1..STATE_SLOTS).map { slot ->
-            val file = stateFile(slot)
-            val detail = if (file.exists()) format.format(Date(file.lastModified())) else "empty"
-            val marker = if (slot == currentSlot) "  ●" else ""
-            "Slot $slot   $detail$marker"
-        }
-        AlertDialog.Builder(this)
-            .setTitle(if (save) "Save state to…" else "Load state from…")
-            .setItems(labels.toTypedArray()) { _, which ->
-                if (save) saveToSlot(which + 1) else loadFromSlot(which + 1)
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .setOnDismissListener { t.paused = false }
-            .show()
-    }
-
     private fun stopThread() {
-        thread?.shutdown()
+        val t = thread
+        t?.shutdown()
         thread = null
         writeSave()
+        val c = core
+        if (t != null && c != null) {
+            t.savePicture(Saves.picture(this, romName))
+            val resume = Saves.resumeState(this, romName)
+            if (core2 == null && netPlay == null) {
+                try { resume.parentFile?.mkdirs(); resume.writeBytes(c.saveState()) } catch (_: Exception) { resume.delete() }
+            } else {
+                // Linked play changed the in-game save, so an older resume point would undo that.
+                resume.delete()
+                if (core2 != null && netPlay == null) Saves.resumeState(this, romName2).delete()
+            }
+        }
     }
 
     private fun stopGame() {
@@ -860,12 +901,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun saveFile(): File = saveFileFor(romName)
 
-    private fun saveFileFor(name: String): File = File(File(filesDir, "saves").apply { mkdirs() }, "$name.sav")
+    private fun saveFileFor(name: String): File = Saves.saveFile(this, name)
 
-    private fun stateFilesFor(name: String): List<File> =
-        File(filesDir, "states").listFiles()?.filter {
-            it.name == "$name.state" || (it.name.startsWith("$name.slot") && it.name.endsWith(".state"))
-        } ?: emptyList()
+    private fun stateFilesFor(name: String): List<File> = Saves.stateFiles(this, name)
 
     private fun writeSave() {
         val c = core ?: return
@@ -927,19 +965,90 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private var editBar: View? = null
     private var lastInputDevice: InputDevice? = null
 
-    /** Pauses the game and offers the control options. */
+    /** Pauses the game and shows the pause sheet: back, save/load with slot pictures, settings, quit. */
     private fun showMenu() {
         val t = thread ?: return
         t.paused = true
         var keepPaused = false
+        val sheet = Ui.Sheet(this)
+        fun then(action: () -> Unit) { keepPaused = true; sheet.dismiss(); action() }
+        val title = library.all().firstOrNull { it.fileName == romName }?.title ?: romName
+        sheet.add(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(Ui.text(this@MainActivity, title, 17f, bold = true).apply { setSingleLine() }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Ui.text(this@MainActivity, "Paused", 12f, Ui.DIM))
+        })
+        sheet.add(Ui.button(this, "▶  Back to game") { sheet.dismiss() }, 12f)
+        if (core2 == null) {
+            sheet.add(Ui.row(this, listOf(
+                Ui.tile(this, "⤓", "Save") { sheet.dismiss(); saveToSlot(currentSlot) },
+                Ui.tile(this, "⤒", "Load") { sheet.dismiss(); loadFromSlot(currentSlot) },
+                Ui.tile(this, "⟲", "Rewind\n" + rewindLabel(settings.rewindSeconds)) { then { showRewindOptions() } },
+                Ui.tile(this, "▣", "Screen") { then { showScreenOptions() } },
+            )), 12f)
+            val slots = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            fun fillSlots() {
+                slots.removeAllViews()
+                for (slot in 1..STATE_SLOTS) {
+                    val current = slot == currentSlot
+                    val cell = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = Ui.rounded(Ui.CARD, Ui.dp(this@MainActivity, 10f).toFloat(),
+                            if (current) Ui.GOLD else Ui.LINE, Ui.dp(this@MainActivity, if (current) 2f else 1f))
+                        clipToOutline = true
+                        setOnClickListener { currentSlot = slot; fillSlots() }
+                    }
+                    val state = stateFile(slot)
+                    val pic = Ui.screenshot(this, Saves.pictureFor(state))
+                    val h = Ui.dp(this, 42f)
+                    if (state.exists() && pic != null) cell.addView(android.widget.ImageView(this).apply {
+                        setImageDrawable(pic); scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                    }, LinearLayout.LayoutParams(-1, h))
+                    else cell.addView(Ui.text(this, if (state.exists()) "●" else "＋", 15f, Ui.LINE).apply { gravity = Gravity.CENTER },
+                        LinearLayout.LayoutParams(-1, h))
+                    cell.addView(Ui.text(this, "Slot $slot", 10f, if (current) Ui.GOLD else Ui.DIM).apply {
+                        gravity = Gravity.CENTER; setPadding(0, Ui.dp(this@MainActivity, 3f), 0, Ui.dp(this@MainActivity, 4f))
+                    })
+                    slots.addView(cell, LinearLayout.LayoutParams(0, -2, 1f).apply { if (slot > 1) leftMargin = Ui.dp(this@MainActivity, 6f) })
+                }
+            }
+            fillSlots()
+            sheet.add(slots, 10f)
+            sheet.add(Ui.text(this, "Tap a slot, then Save or Load.", 11f, Ui.DIM).apply { gravity = Gravity.CENTER }, 6f)
+        } else {
+            val tiles = mutableListOf<View>()
+            if (netPlay == null) tiles += Ui.tile(this, "⇄", "Switch\ncontrols") { sheet.dismiss(); switchPlayer() }
+            tiles += Ui.tile(this, "▣", "Screen") { then { showScreenOptions() } }
+            sheet.add(Ui.row(this, tiles), 12f)
+        }
+        sheet.add(Ui.divider(this), 12f)
+        sheet.add(Ui.listRow(this, "✥", "Controls", "Layout, controller") { then { showControlsMenu() } })
+        if (netPlay == null) {
+            val on = cheatTarget()?.let { cheatList(it.second).cheats.count { c -> c.enabled } } ?: 0
+            sheet.add(Ui.divider(this))
+            sheet.add(Ui.listRow(this, "✦", "Cheats", if (on > 0) "$on on" else "") { then { showCheats() } })
+        }
+        sheet.add(Ui.divider(this))
+        sheet.add(Ui.listRow(this, "⏻", if (netPlay != null) "End the Wi‑Fi link" else "Quit to library", color = Ui.DANGER) {
+            keepPaused = true
+            sheet.dismiss()
+            goBack()
+        })
+        sheet.dialog.setOnDismissListener { if (!keepPaused) resume() }
+        sheet.show()
+    }
+
+    /** On-screen buttons and physical controller settings. */
+    private fun showControlsMenu() {
+        var keepPaused = false
         val rows = mutableListOf<Pair<String, () -> Unit>>()
-        if (core2 != null && netPlay == null) rows += "Give the controls to the other game" to { switchPlayer() }
-        if (netPlay != null) rows += "End the Wi‑Fi link" to { stopGame(); showStartScreen() }
-        if (netPlay == null) rows += "Cheats" to { keepPaused = true; showCheats() }
-        rows += "Screen options" to { keepPaused = true; showScreenOptions() }
-        rows += "Rewind: ${rewindLabel(settings.rewindSeconds)}" to { keepPaused = true; showRewindOptions() }
         rows += "Move and resize on-screen buttons" to { keepPaused = true; startLayoutEditor() }
         rows += "On-screen buttons opacity" to { keepPaused = true; showOpacityDialog() }
+        rows += ((if (settings.quickSaveButtons) "✓ " else "    ") + "Quick SAVE / LOAD buttons on screen") to {
+            settings.quickSaveButtons = !settings.quickSaveButtons
+            gamepad?.relayout()
+        }
         rows += ((if (settings.autoHide) "✓ " else "    ") + "Hide on-screen buttons while using a controller") to {
             settings.autoHide = !settings.autoHide
             if (!settings.autoHide) gamepad?.visibility = View.VISIBLE
@@ -953,7 +1062,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             Toast.makeText(this, "Controller buttons reset to defaults", Toast.LENGTH_SHORT).show()
         }
         AlertDialog.Builder(this)
-            .setTitle("Menu")
+            .setTitle("Controls")
             .setItems(rows.map { it.first }.toTypedArray()) { _, which -> rows[which].second() }
             .setNegativeButton("Back to game", null)
             .setOnDismissListener { if (!keepPaused) resume() }
@@ -1062,7 +1171,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         pad.editMode = true
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(0xCC1B2236.toInt())
+            background = Ui.rounded(0xEE171E45.toInt(), Ui.dp(this@MainActivity, 14f).toFloat())
             setPadding(16, 8, 16, 8)
         }
         fun button(text: String, action: () -> Unit) = bar.addView(Button(this).apply {
