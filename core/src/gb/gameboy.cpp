@@ -9,6 +9,7 @@ GameBoy::GameBoy() : cpu_(*this), ppu_(*this) {}
 bool GameBoy::loadRom(const std::vector<uint8_t>& rom) {
     error_.clear();
     loaded_ = cart_.load(rom, error_);
+    romId_ = romFingerprint(rom);
     if (loaded_) reset();
     return loaded_;
 }

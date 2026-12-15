@@ -159,6 +159,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val pad = GamepadView(this).apply {
             showShoulders = core.systemName.contains("Advance")
             onButtonsChanged = { touchButtons = it }
+            onAction = { action ->
+                when (action) {
+                    GamepadView.ACTION_SAVE -> thread?.requestSaveState(stateFile())
+                    GamepadView.ACTION_LOAD -> thread?.requestLoadState(stateFile())
+                    GamepadView.ACTION_FAST_FORWARD -> setFastForward(thread?.fastForward != true)
+                }
+            }
         }
         root.addView(sv, FrameLayout.LayoutParams(-1, -1))
         root.addView(pad, FrameLayout.LayoutParams(-1, -1))
@@ -200,8 +207,19 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private fun startGame() {
         val c = core ?: return
         if (!surfaceReady || thread != null) return
-        thread = EmulatorThread(c, surface!!.holder, { touchButtons or keyButtons }, ::screenArea).also { it.start() }
+        thread = EmulatorThread(c, surface!!.holder, { touchButtons or keyButtons }, ::screenArea) { message ->
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        }.also { it.start() }
+        gamepad?.fastForwardOn = false
     }
+
+    private fun setFastForward(on: Boolean) {
+        thread?.fastForward = on
+        gamepad?.fastForwardOn = on
+    }
+
+    /** One save-state slot per game. */
+    private fun stateFile(): File = File(File(filesDir, "states"), "$romName.state")
 
     private fun stopThread() {
         thread?.shutdown()
@@ -271,6 +289,14 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (core != null) {
+            when (keyCode) {
+                // Hold R2 (controller) or Space (keyboard) to fast-forward; F2 saves, F4 loads.
+                KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_SPACE -> { setFastForward(true); return true }
+                KeyEvent.KEYCODE_F2 -> { if (event.repeatCount == 0) thread?.requestSaveState(stateFile()); return true }
+                KeyEvent.KEYCODE_F4 -> { if (event.repeatCount == 0) thread?.requestLoadState(stateFile()); return true }
+            }
+        }
         val m = keyMask(keyCode)
         if (core == null || m == 0) return super.onKeyDown(keyCode, event)
         keyButtons = keyButtons or m
@@ -279,6 +305,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (core != null && (keyCode == KeyEvent.KEYCODE_BUTTON_R2 || keyCode == KeyEvent.KEYCODE_SPACE)) {
+            setFastForward(false)
+            return true
+        }
         val m = keyMask(keyCode)
         if (core == null || m == 0) return super.onKeyUp(keyCode, event)
         keyButtons = keyButtons and m.inv()

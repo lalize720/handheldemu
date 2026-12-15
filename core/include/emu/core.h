@@ -55,6 +55,12 @@ public:
     virtual std::vector<uint8_t> saveRam() const { return {}; }
     virtual void loadSaveRam(const std::vector<uint8_t>& data) { (void)data; }
 
+    // Save states: a snapshot of the whole machine. loadState() returns false
+    // (and leaves the game running untouched) if the data is for another game
+    // or another version of the emulator.
+    virtual std::vector<uint8_t> saveState() { return {}; }
+    virtual bool loadState(const std::vector<uint8_t>& data) { (void)data; return false; }
+
     // Text written to the serial port (used by test ROMs).
     virtual std::string serialOutput() const { return {}; }
 

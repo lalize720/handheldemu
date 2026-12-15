@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "../common/state.h"
 #include "emu/core.h"
 
 namespace emu::gb {
@@ -14,6 +15,7 @@ class GameBoy;
 // ---------------------------------------------------------------- Cartridge
 class Cartridge {
 public:
+    void serialize(StateIO& s);
     bool load(const std::vector<uint8_t>& rom, std::string& error);
     uint8_t read(uint16_t addr) const;       // 0000-7FFF and A000-BFFF
     void write(uint16_t addr, uint8_t value);  // 0000-7FFF and A000-BFFF
@@ -45,6 +47,7 @@ private:
 // ---------------------------------------------------------------- CPU (Sharp SM83)
 class Cpu {
 public:
+    void serialize(StateIO& s);
     explicit Cpu(GameBoy& gb) : gb_(gb) {}
     void reset(bool cgb);
     void step();  // one instruction (or one halted M-cycle)
@@ -90,6 +93,7 @@ private:
 // ---------------------------------------------------------------- PPU
 class Ppu {
 public:
+    void serialize(StateIO& s);
     explicit Ppu(GameBoy& gb) : gb_(gb) {}
     void reset(bool cgb);
     void tick(int dots);
@@ -135,6 +139,7 @@ private:
 // ---------------------------------------------------------------- APU
 class Apu {
 public:
+    void serialize(StateIO& s);
     void reset();
     void tick(int cpuCycles);  // at 4.194304 MHz (normal speed) clock
     uint8_t read(uint16_t addr) const;
@@ -195,6 +200,8 @@ public:
     std::vector<uint8_t> saveRam() const override;
     void loadSaveRam(const std::vector<uint8_t>& data) override;
     std::string serialOutput() const override { return serial_; }
+    std::vector<uint8_t> saveState() override;
+    bool loadState(const std::vector<uint8_t>& data) override;
     double framesPerSecond() const override { return 4194304.0 / 70224.0; }
 
     // Forces DMG mode even for CGB-capable ROMs (set before reset()).
@@ -216,6 +223,8 @@ public:
 private:
     friend class Cpu;
     Cartridge cart_;
+    uint32_t romId_ = 0;
+    void serialize(StateIO& s);
     Cpu cpu_;
     Ppu ppu_;
     Apu apu_;

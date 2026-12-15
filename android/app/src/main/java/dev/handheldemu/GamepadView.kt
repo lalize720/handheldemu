@@ -24,6 +24,13 @@ class GamepadView(context: Context) : View(context) {
     /** Called with the new button mask whenever it changes. */
     var onButtonsChanged: (Int) -> Unit = {}
 
+    /** Called when SAVE, LOAD or FF (one of the ACTION_ constants) is tapped. */
+    var onAction: (Int) -> Unit = {}
+
+    /** Draws the FF button as lit while fast-forward is on. */
+    var fastForwardOn = false
+        set(value) { field = value; invalidate() }
+
     private var touchButtons = 0
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x55FFFFFF }
     private val pressedFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xAAFFFFFF.toInt() }
@@ -68,6 +75,16 @@ class GamepadView(context: Context) : View(context) {
         controls += Control(NativeCore.SELECT, "SELECT", RectF(w / 2 - sw - unit * 0.2f, sy - sh / 2, w / 2 - unit * 0.2f, sy + sh / 2), false)
         controls += Control(NativeCore.START, "START", RectF(w / 2 + unit * 0.2f, sy - sh / 2, w / 2 + sw + unit * 0.2f, sy + sh / 2), false)
 
+        // Emulator actions: save state, load state, fast-forward toggle.
+        val ay = if (portrait) h * 0.58f else unit * 0.7f
+        val aw = unit * 1.3f
+        val ah = unit * 0.5f
+        val labels = listOf(ACTION_SAVE to "SAVE", ACTION_LOAD to "LOAD", ACTION_FAST_FORWARD to "FF")
+        for ((i, pair) in labels.withIndex()) {
+            val cx = w / 2 + (i - 1) * (aw + unit * 0.2f)
+            controls += Control(pair.first, pair.second, RectF(cx - aw / 2, ay - ah / 2, cx + aw / 2, ay + ah / 2), false)
+        }
+
         if (showShoulders) {
             val ly = if (portrait) baseY - unit * 2.8f else unit * 0.8f
             val lw = unit * 2.2f
@@ -89,7 +106,8 @@ class GamepadView(context: Context) : View(context) {
         for ((mask, rect) in arms) canvas.drawRect(rect, if (touchButtons and mask != 0) pressedFill else fill)
 
         for (c in controls) {
-            val p = if (touchButtons and c.mask != 0) pressedFill else fill
+            val lit = touchButtons and c.mask != 0 || (c.mask == ACTION_FAST_FORWARD && fastForwardOn)
+            val p = if (lit) pressedFill else fill
             if (c.round) canvas.drawOval(c.rect, p)
             else canvas.drawRoundRect(c.rect, c.rect.height() / 2, c.rect.height() / 2, p)
             canvas.drawText(c.text, c.rect.centerX(), c.rect.centerY() - (label.ascent() + label.descent()) / 2, label)
@@ -107,9 +125,14 @@ class GamepadView(context: Context) : View(context) {
             mask = mask or hit(event.getX(i), event.getY(i))
         }
         if (mask != touchButtons) {
-            if (mask and touchButtons.inv() != 0) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            val pressed = mask and touchButtons.inv()
+            if (pressed != 0) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            val gameBits = mask and GAME_BUTTONS
+            if (gameBits != touchButtons and GAME_BUTTONS) onButtonsChanged(gameBits)
             touchButtons = mask
-            onButtonsChanged(mask)
+            for (action in listOf(ACTION_SAVE, ACTION_LOAD, ACTION_FAST_FORWARD)) {
+                if (pressed and action != 0) onAction(action)
+            }
             invalidate()
         }
         return true
@@ -133,5 +156,12 @@ class GamepadView(context: Context) : View(context) {
             if (slop.contains(x, y)) return c.mask
         }
         return 0
+    }
+
+    companion object {
+        private const val GAME_BUTTONS = 0x3FF
+        const val ACTION_SAVE = 1 shl 16
+        const val ACTION_LOAD = 1 shl 17
+        const val ACTION_FAST_FORWARD = 1 shl 18
     }
 }

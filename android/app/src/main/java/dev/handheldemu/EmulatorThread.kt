@@ -8,7 +8,10 @@ import android.graphics.Rect
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Handler
+import android.os.Looper
 import android.view.SurfaceHolder
+import java.io.File
 
 /**
  * Runs the core at its native frame rate, draws each frame to the surface and
@@ -19,10 +22,22 @@ class EmulatorThread(
     private val holder: SurfaceHolder,
     private val buttons: () -> Int,
     private val screenArea: (Int, Int) -> Rect,
+    private val onMessage: (String) -> Unit,
 ) : Thread("emulator") {
 
     @Volatile private var running = true
     @Volatile var paused = false
+
+    /** While true the game runs at [FAST_FORWARD_SPEED]x and audio is muted. */
+    @Volatile var fastForward = false
+
+    // Save-state requests are carried out between frames on this thread.
+    @Volatile private var pendingSave: File? = null
+    @Volatile private var pendingLoad: File? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    fun requestSaveState(file: File) { pendingSave = file }
+    fun requestLoadState(file: File) { pendingLoad = file }
 
     private val pixels = IntArray(core.width * core.height)
     private val bitmap = Bitmap.createBitmap(core.width, core.height, Bitmap.Config.ARGB_8888)
@@ -47,9 +62,17 @@ class EmulatorThread(
                     next = System.nanoTime()
                     continue
                 }
-                core.runFrame(buttons(), pixels)
-                val n = core.drainAudio(audioBuffer)
-                if (n > 0) audio?.write(audioBuffer, 0, n, AudioTrack.WRITE_NON_BLOCKING)
+                handleStateRequests()
+                // Fast-forward runs several frames per displayed frame and drops their sound.
+                val frames = if (fastForward) FAST_FORWARD_SPEED else 1
+                for (i in 0 until frames) {
+                    core.runFrame(buttons(), pixels)
+                    var n = core.drainAudio(audioBuffer)
+                    while (n > 0) {
+                        if (frames == 1) audio?.write(audioBuffer, 0, n, AudioTrack.WRITE_NON_BLOCKING)
+                        n = if (n == audioBuffer.size) core.drainAudio(audioBuffer) else 0
+                    }
+                }
                 draw()
 
                 next += frameNanos
@@ -63,6 +86,29 @@ class EmulatorThread(
         } catch (_: InterruptedException) {
         } finally {
             audio?.release()
+        }
+    }
+
+    private fun handleStateRequests() {
+        pendingSave?.let { file ->
+            pendingSave = null
+            val message = try {
+                file.parentFile?.mkdirs()
+                file.writeBytes(core.saveState())
+                "State saved"
+            } catch (e: Exception) {
+                "Could not save state: ${e.message}"
+            }
+            mainHandler.post { onMessage(message) }
+        }
+        pendingLoad?.let { file ->
+            pendingLoad = null
+            val message = when {
+                !file.exists() -> "No saved state yet"
+                core.loadState(file.readBytes()) -> "State loaded"
+                else -> "That state is from another game or version"
+            }
+            mainHandler.post { onMessage(message) }
         }
     }
 
@@ -98,5 +144,9 @@ class EmulatorThread(
             .setBufferSizeInBytes(maxOf(minSize, rate / 10 * 4))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
+    }
+
+    companion object {
+        const val FAST_FORWARD_SPEED = 4
     }
 }
