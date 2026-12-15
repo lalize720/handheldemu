@@ -31,6 +31,12 @@ class NativeCore private constructor(private var handle: Long) : AutoCloseable {
     /** Disconnects the cable. Call before closing either game. */
     fun unlink(other: NativeCore) = nativeUnlink(handle, other.handle)
 
+    /**
+     * Network link play: the cartridge clock starts at [localSeconds] (local date and time,
+     * counted like Unix time) and follows the game, so both phones see the same time.
+     */
+    fun setFixedClock(localSeconds: Long) = nativeSetFixedClock(handle, localSeconds)
+
     var saveRam: ByteArray
         get() = nativeGetSaveRam(handle)
         set(value) = nativeSetSaveRam(handle, value)
@@ -86,6 +92,7 @@ class NativeCore private constructor(private var handle: Long) : AutoCloseable {
         @JvmStatic private external fun nativeSaveState(handle: Long): ByteArray
         @JvmStatic private external fun nativeLoadState(handle: Long, data: ByteArray): Boolean
         @JvmStatic private external fun nativeLoadBios(handle: Long, data: ByteArray): Boolean
+        @JvmStatic private external fun nativeSetFixedClock(handle: Long, seconds: Long)
         @JvmStatic private external fun nativeLink(a: Long, b: Long): Boolean
         @JvmStatic private external fun nativeUnlink(a: Long, b: Long)
         @JvmStatic private external fun nativeRunLinkedFrame(a: Long, b: Long, buttonsA: Int, buttonsB: Int, pixelsA: IntArray, pixelsB: IntArray)

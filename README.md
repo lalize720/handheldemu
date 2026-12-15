@@ -37,7 +37,15 @@ exercises backgrounds, sprites, blending, windows, interrupts and both kinds of 
 Link cable (two games on one phone): GB/GBC serial transfers, and GBA multiplayer and
 normal-mode transfers, with both games run in lockstep in 130-microsecond slices.
 `build/emu_link_test tools/gba-link-test/linktest.gba` checks both (build the GBA test ROM
-first with `tools/gba-link-test/build.sh`).
+first with `tools/gba-link-test/build.sh`). Any extra ROMs given to it are run on two
+simulated phones to check they stay identical, which link over Wi-Fi depends on.
+
+Link over Wi-Fi (two phones on one network): each phone runs both games, linked as above,
+and only the buttons travel over the network (3 frames ahead, about 50 ms of slack). At the
+start each phone sends the other its game and save, the host's clock is shared, and the
+built-in GBA BIOS is used on both, so the two copies stay identical; a picture hash every
+2 seconds warns if they drift. The host announces itself by UDP broadcast on port 47811;
+the game link uses TCP port 47810.
 
 The cartridge real-time clock (Pokemon Ruby/Sapphire/Emerald, detected from the ROM) uses
 the phone's local time; `build/emu_rtc_test` checks it.
@@ -94,6 +102,9 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
   smooth, LCD grid, scanlines), colour correction that mimics the real GBC/GBA screens, and five
   colour palettes for original Game Boy games. Changes show immediately behind the menu.
 - Link cable: long-press a game in the library and choose "Link with another game…".
+- Link with a friend's phone: on the same Wi-Fi, both long-press their game and choose
+  "Link with a friend's phone (Wi-Fi)…"; one picks Host, the other Join. Each phone keeps
+  only its own game's save.
   Both games run side by side (stacked in portrait); tap a game to give it the controls and
   its sound. Linking the same game with itself gives player 2 its own separate save.
   Save states are off while linked.
@@ -102,6 +113,6 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
 ## Roadmap
 
 1. Try it on real devices, fix bugs found with homebrew games.
-2. Link cable over Wi-Fi (two phones), then over the internet.
+2. Link cable over the internet.
 3. GBA polish: DMA timing, speed tuning on older phones.
 4. Optional: rewind, link cable, cheats, a desktop front end.

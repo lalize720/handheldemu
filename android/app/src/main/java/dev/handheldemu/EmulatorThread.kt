@@ -19,6 +19,10 @@ import java.io.File
  *
  * With a [partner], the two games are linked by a cable and run in lockstep. Both are
  * drawn ([screenArea] gets the player index, 0 or 1); input and sound go to [activePlayer].
+ *
+ * With [net], the partner game is also played by another phone (see [NetLink]): this
+ * phone's buttons drive player [NetPlay.localPlayer], the other phone's drive the
+ * other one, and only the local player's game is shown and heard.
  */
 class EmulatorThread(
     private val core: NativeCore,
@@ -27,6 +31,7 @@ class EmulatorThread(
     private val screenArea: (Int, Int, Int) -> Rect,
     private val screen: ScreenSettings,
     private val partner: NativeCore? = null,
+    private val net: NetPlay? = null,
     private val onMessage: (String) -> Unit,
 ) : Thread("emulator") {
 
@@ -75,8 +80,11 @@ class EmulatorThread(
         join(1000)
     }
 
+    private var audio: AudioTrack? = null
+
     override fun run() {
         val audio = createAudioTrack()
+        this.audio = audio
         audio?.play()
         val frameNanos = (1_000_000_000.0 / core.framesPerSecond).toLong()
         var next = System.nanoTime()
@@ -90,7 +98,16 @@ class EmulatorThread(
                 }
                 handleStateRequests()
                 // Fast-forward runs several frames per displayed frame and drops their sound.
-                val frames = if (fastForward) FAST_FORWARD_SPEED else 1
+                val frames = if (fastForward && net == null) FAST_FORWARD_SPEED else 1
+                if (net != null) {
+                    if (!runNetFrame(net)) break
+                    draw()
+                    next += frameNanos
+                    val wait = next - System.nanoTime()
+                    if (wait > 0) sleep(wait / 1_000_000, (wait % 1_000_000).toInt())
+                    else if (wait < -frameNanos * 5) next = System.nanoTime()
+                    continue
+                }
                 for (i in 0 until frames) {
                     val p = partner
                     if (p == null) {
@@ -118,6 +135,69 @@ class EmulatorThread(
         } finally {
             audio?.release()
         }
+    }
+
+    /**
+     * One frame of network link play. Returns false when the link has ended (the
+     * other phone left or the connection dropped); [NetPlay.onEnded] is told why.
+     */
+    private fun runNetFrame(n: NetPlay): Boolean {
+        val link = n.link
+        val frame = n.frame
+        // Buttons pressed now count DELAY_FRAMES later on both phones.
+        val pressed = buttons()
+        link.sendInput(frame + NetLink.DELAY_FRAMES, pressed)
+        n.pending.addLast(pressed)
+        val local = if (frame >= NetLink.DELAY_FRAMES) n.pending.removeFirst() else 0
+        var remote = 0
+        if (frame >= NetLink.DELAY_FRAMES) {
+            var waited = 0L
+            while (true) {
+                val r = try { link.takeInput(frame, 100) } catch (e: java.io.IOException) {
+                    end(n, e.message ?: "The link broke"); return false
+                }
+                if (r != null) { remote = r; break }
+                if (!running) return false
+                if (link.closed) {
+                    end(n, if (link.partnerLeft) "Your friend ended the link" else "Lost the connection to your friend")
+                    return false
+                }
+                waited += 100
+                if (waited == 2000L) mainHandler.post { onMessage("Waiting for your friend…") }
+            }
+        }
+        val p = partner!!
+        val b0 = if (n.localPlayer == 0) local else remote
+        val b1 = if (n.localPlayer == 1) local else remote
+        NativeCore.runLinkedFrame(core, p, b0, b1, pixels, pixels2!!)
+        playAudio(core, audio, n.localPlayer == 0)
+        playAudio(p, audio, n.localPlayer == 1)
+        n.frame = frame + 1
+
+        // Check now and then that both phones still see the same pictures.
+        if (frame % NetLink.HASH_INTERVAL == 0) {
+            var h = -0x340d631b7bdddcdbL
+            for (px in pixels) h = (h xor px.toLong()) * 0x100000001b3L
+            for (px in pixels2) h = (h xor px.toLong()) * 0x100000001b3L
+            n.localHashes[frame] = h
+            link.sendHash(frame, h)
+        }
+        val it = n.localHashes.entries.iterator()
+        while (it.hasNext()) {
+            val (f, h) = it.next()
+            val theirs = link.takeHash(f) ?: continue
+            it.remove()
+            if (theirs != h && !n.desyncReported) {
+                n.desyncReported = true
+                mainHandler.post { onMessage("The two phones' games went out of step. Restart the link to fix it.") }
+            }
+        }
+        return true
+    }
+
+    private fun end(n: NetPlay, reason: String) {
+        running = false
+        mainHandler.post { n.onEnded(reason) }
     }
 
     private fun handleStateRequests() {
@@ -167,6 +247,15 @@ class EmulatorThread(
         try {
             canvas.drawColor(Color.BLACK)
             paint.isFilterBitmap = filter == ScreenFilter.SMOOTH
+            if (net != null) {
+                // Network link: show only this phone's game.
+                val mine = net.localPlayer == 1
+                val dst = screenArea(canvas.width, canvas.height, net.localPlayer)
+                canvas.drawBitmap(if (mine) bitmap2!! else bitmap, null, dst, paint)
+                if (filter == ScreenFilter.LCD_GRID || filter == ScreenFilter.SCANLINES)
+                    drawLines(canvas, dst, filter, if (mine) p!! else core)
+                return
+            }
             val dst = screenArea(canvas.width, canvas.height, 0)
             canvas.drawBitmap(bitmap, null, dst, paint)
             if (filter == ScreenFilter.LCD_GRID || filter == ScreenFilter.SCANLINES) drawLines(canvas, dst, filter, core)
@@ -228,4 +317,16 @@ class EmulatorThread(
     companion object {
         const val FAST_FORWARD_SPEED = 4
     }
+}
+
+/**
+ * State of a network link that outlives one [EmulatorThread] (the thread is restarted
+ * when the app goes to the background and back). Player 1 is the host's game.
+ */
+class NetPlay(val link: NetLink, val localPlayer: Int, val onEnded: (String) -> Unit) {
+    var frame = 0
+    /** This phone's buttons waiting to take effect. */
+    val pending = ArrayDeque<Int>()
+    val localHashes = HashMap<Int, Long>()
+    var desyncReported = false
 }

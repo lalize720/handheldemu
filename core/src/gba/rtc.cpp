@@ -50,13 +50,22 @@ void Rtc::write(uint32_t off, uint16_t v) {
 }
 
 void Rtc::latchTime() {
-    std::time_t now = std::time(nullptr);
     std::tm t{};
+    if (fixedCycles_) {
+        std::time_t now = std::time_t(fixedBase_ + int64_t(*fixedCycles_ / 16777216));
 #if defined(_WIN32)
-    localtime_s(&t, &now);
+        gmtime_s(&t, &now);
 #else
-    localtime_r(&now, &t);
+        gmtime_r(&now, &t);
 #endif
+    } else {
+        std::time_t now = std::time(nullptr);
+#if defined(_WIN32)
+        localtime_s(&t, &now);
+#else
+        localtime_r(&now, &t);
+#endif
+    }
     time_[0] = bcd((t.tm_year + 1900) % 100);
     time_[1] = bcd(t.tm_mon + 1);
     time_[2] = bcd(t.tm_mday);

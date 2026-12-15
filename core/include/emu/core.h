@@ -78,6 +78,11 @@ public:
     // Runs until emulatedTime() >= time (whole instructions, so it may overshoot a little).
     virtual void runUntil(uint64_t time) { (void)time; }
 
+    // Makes a cartridge clock (GBA RTC) deterministic for network link play: it
+    // starts at `localSeconds` (local date and time, counted like Unix time) and
+    // then follows emulated time instead of the phone's clock.
+    virtual void setFixedClock(int64_t localSeconds) { (void)localSeconds; }
+
 protected:
     std::string error_;
 };
