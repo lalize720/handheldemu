@@ -94,6 +94,22 @@ int main() {
     rtc.write(CTRL, 0);
     if (rtc.readable()) { std::puts("FAIL: control register"); ++failures; }
 
+    // Fixed clock (network link play): 2025-03-04 05:06:07 plus 90 emulated seconds.
+    {
+        uint64_t cycles = 90ull * 16777216;
+        rtc.write(CTRL, 1);
+        rtc.setFixedClock(1741064767, &cycles);
+        start(rtc); writeCommand(rtc, 0x65); rtc.write(DIR, 5);
+        uint8_t f[7];
+        for (auto& b : f) b = readData(rtc);
+        stop(rtc);
+        bool ok = fromBcd(f[0]) == 25 && fromBcd(f[1]) == 3 && fromBcd(f[2]) == 4 && fromBcd(f[4] & 0x3F) == 5 &&
+                  fromBcd(f[5]) == 7 && fromBcd(f[6]) == 37;
+        std::printf("Fixed clock says 20%02d-%02d-%02d %02d:%02d:%02d\n", fromBcd(f[0]), fromBcd(f[1]), fromBcd(f[2]),
+                    fromBcd(f[4] & 0x3F), fromBcd(f[5]), fromBcd(f[6]));
+        if (!ok) { std::puts("FAIL: fixed clock"); ++failures; }
+    }
+
     std::puts(failures ? "RTC test FAILED" : "RTC test passed");
     return failures ? 1 : 0;
 }

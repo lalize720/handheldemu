@@ -86,6 +86,12 @@ JNIEXPORT void JNICALL Java_dev_handheldemu_NativeCore_nativeRunFrame(JNIEnv* en
                            reinterpret_cast<const jint*>(core.framebuffer()));
 }
 
+// Network link play: the cartridge clock follows emulated time from `seconds`.
+JNIEXPORT void JNICALL Java_dev_handheldemu_NativeCore_nativeSetFixedClock(JNIEnv*, jclass, jlong handle,
+                                                                           jlong seconds) {
+    session(handle)->core->setFixedClock(int64_t(seconds));
+}
+
 // Link cable between two sessions in this process. Returns false if the games can't be
 // linked (a GB/GBC game can only link with GB/GBC, GBA with GBA).
 JNIEXPORT jboolean JNICALL Java_dev_handheldemu_NativeCore_nativeLink(JNIEnv*, jclass, jlong a, jlong b) {

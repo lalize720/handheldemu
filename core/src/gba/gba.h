@@ -125,8 +125,12 @@ public:
     bool readable() const { return readable_; }
     uint16_t read(uint32_t romOffset) const;
     void write(uint32_t romOffset, uint16_t v);
+    // Use `base + *cycles / 16777216` seconds (local time) instead of the system clock.
+    void setFixedClock(int64_t base, const uint64_t* cycles) { fixedBase_ = base; fixedCycles_ = cycles; }
 
 private:
+    int64_t fixedBase_ = 0;
+    const uint64_t* fixedCycles_ = nullptr;
     bool present_ = false, readable_ = false;
     uint8_t pins_ = 0, direction_ = 0;
     int transferStep_ = 0;
@@ -240,6 +244,7 @@ public:
     uint64_t emulatedTime() const override { return time_; }
     void beginFrame() override;
     void runUntil(uint64_t time) override;
+    void setFixedClock(int64_t localSeconds) override { rtc_.setFixedClock(localSeconds, &time_); }
 
     // Bus (used by the CPU and DMA). `cycles` accumulates wait states.
     uint32_t read32(uint32_t addr, bool seq = false);

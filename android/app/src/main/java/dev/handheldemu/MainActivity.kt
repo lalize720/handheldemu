@@ -38,6 +38,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     // Linked play: the second game (player 2) and the name its save file uses.
     private var core2: NativeCore? = null
     private var saveName2 = ""
+    // Network link play (two phones): the link and which player this phone is.
+    private var netPlay: NetPlay? = null
     private var thread: EmulatorThread? = null
     private var romName = ""
     private var surfaceReady = false
@@ -121,7 +123,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private fun showGameOptions(game: Game) {
         val hasSave = saveFileFor(game.fileName).exists()
         val states = stateFilesFor(game.fileName)
-        val items = mutableListOf("Play", "Link with another game…", "Remove from list")
+        val items = mutableListOf("Play", "Link with another game…", "Link with a friend's phone (Wi‑Fi)…", "Remove from list")
         if (hasSave || states.isNotEmpty() || saveFileFor(player2SaveName(game.fileName)).exists())
             items.add("Delete save data…")
         AlertDialog.Builder(this)
@@ -130,6 +132,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 when (items[which]) {
                     "Play" -> playGame(game)
                     "Link with another game…" -> pickLinkPartner(game)
+                    "Link with a friend's phone (Wi‑Fi)…" -> showWifiLink(game)
                     "Remove from list" -> {
                         library.remove(game.uri)
                         libraryScreen?.refresh()
@@ -312,7 +315,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         sv.setOnTouchListener { v, e ->
             if (pad.visibility != View.VISIBLE) pad.visibility = View.VISIBLE
             // Linked play: tapping a game gives it the controls.
-            if (core2 != null && e.action == MotionEvent.ACTION_DOWN) {
+            if (core2 != null && netPlay == null && e.action == MotionEvent.ACTION_DOWN) {
                 val player = if (screenArea(v.width, v.height, 1).contains(e.x.toInt(), e.y.toInt())) 1 else 0
                 if (thread?.activePlayer != player) switchPlayer()
             }
@@ -328,7 +331,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
             View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         title = "$romName (${core.systemName})"
-        if (core2 != null) Toast.makeText(this, getString(R.string.link_started), Toast.LENGTH_LONG).show()
+        if (netPlay != null) Toast.makeText(this, getString(R.string.wifi_link_started), Toast.LENGTH_LONG).show()
+        else if (core2 != null) Toast.makeText(this, getString(R.string.link_started), Toast.LENGTH_LONG).show()
     }
 
     // ------------------------------------------------------------ linked play (two games, one phone)
@@ -385,6 +389,203 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    // ------------------------------------------------------------ link over Wi-Fi (two phones)
+
+    private var linkDialog: AlertDialog? = null
+    private var hostServer: java.net.ServerSocket? = null
+    private var beacon: LanBeacon? = null
+    private var scanner: LanScanner? = null
+    @Volatile private var pendingLink: NetLink? = null
+    @Volatile private var linkCancelled = false
+    private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
+
+    private fun showWifiLink(game: Game) {
+        AlertDialog.Builder(this)
+            .setTitle("Link ${game.title} over Wi‑Fi")
+            .setMessage(getString(R.string.wifi_link_intro))
+            .setPositiveButton("Host") { _, _ -> hostWifiLink(game) }
+            .setNeutralButton("Join") { _, _ -> joinWifiLink(game) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun family(game: Game) = if (isGbFamily(game.system)) 0 else 1
+
+    private fun hostWifiLink(game: Game) {
+        linkCancelled = false
+        val rom = readGame(game) ?: return
+        val save = saveFileFor(game.fileName).takeIf { it.exists() }?.readBytes() ?: ByteArray(0)
+        val server = try {
+            java.net.ServerSocket().apply { reuseAddress = true; bind(java.net.InetSocketAddress(NetLink.PORT)) }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not start hosting: ${e.message}", Toast.LENGTH_LONG).show()
+            return
+        }
+        hostServer = server
+        beacon = LanBeacon(game.title, family(game)).also { it.start() }
+        val address = NetLink.localAddress() ?: "unknown (are you on Wi‑Fi?)"
+        linkDialog = AlertDialog.Builder(this)
+            .setTitle("Waiting for a friend…")
+            .setMessage(getString(R.string.wifi_host_waiting, address))
+            .setNegativeButton("Cancel") { _, _ -> cancelWifiLink() }
+            .setCancelable(false)
+            .show()
+        Thread({
+            try {
+                val link = NetLink.accept(server)
+                pendingLink = link
+                runOnUiThread { stopAnnouncing() }
+                val clock = NetLink.localClock()
+                link.sendHeader(NetLink.Header(family(game), game.title, game.fileName, clock))
+                val theirs = link.readHeader()
+                if (theirs.family != family(game)) throw java.io.IOException(getString(R.string.link_mismatch))
+                runOnUiThread { linkDialog?.setMessage("Linking with ${theirs.title}…") }
+                link.sendGame(NetLink.Game(rom, save))
+                val friend = link.readGame()
+                runOnUiThread {
+                    linkDialog?.dismiss()
+                    startWifiLinked(link, 0, game.fileName, rom, save, theirs.fileName, friend.rom, friend.save, clock)
+                }
+            } catch (e: Exception) {
+                wifiLinkFailed(e)
+            }
+        }, "wifi-host").start()
+    }
+
+    private fun joinWifiLink(game: Game) {
+        linkCancelled = false
+        val rom = readGame(game) ?: return
+        val found = mutableListOf<HostedGame>()
+        val adapter = android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1)
+        val wifi = applicationContext.getSystemService(WIFI_SERVICE) as? android.net.wifi.WifiManager
+        multicastLock = wifi?.createMulticastLock("handheldemu-link")?.apply { setReferenceCounted(false); acquire() }
+        scanner = LanScanner { host ->
+            runOnUiThread {
+                if (host.family != family(game)) return@runOnUiThread
+                found += host
+                adapter.add("${host.title}  (${host.address})")
+            }
+        }.also { it.start() }
+        linkDialog = AlertDialog.Builder(this)
+            .setTitle("Looking for games on this Wi‑Fi…")
+            .setAdapter(adapter) { _, which -> connectWifiLink(game, rom, found[which].address) }
+            .setPositiveButton("Enter address") { _, _ -> askHostAddress(game, rom) }
+            .setNegativeButton("Cancel") { _, _ -> cancelWifiLink() }
+            .setCancelable(false)
+            .show()
+    }
+
+    private fun askHostAddress(game: Game, rom: ByteArray) {
+        stopAnnouncing()
+        val input = android.widget.EditText(this).apply {
+            hint = "192.168.1.23"
+            inputType = android.text.InputType.TYPE_CLASS_PHONE
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Host's address")
+            .setMessage("Shown on your friend's phone while it waits.")
+            .setView(input)
+            .setPositiveButton("Join") { _, _ -> connectWifiLink(game, rom, input.text.toString().trim()) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun connectWifiLink(game: Game, rom: ByteArray, address: String) {
+        stopAnnouncing()
+        val save = saveFileFor(game.fileName).takeIf { it.exists() }?.readBytes() ?: ByteArray(0)
+        linkDialog = AlertDialog.Builder(this)
+            .setTitle("Joining…")
+            .setMessage("Connecting to $address")
+            .setNegativeButton("Cancel") { _, _ -> cancelWifiLink() }
+            .setCancelable(false)
+            .show()
+        Thread({
+            try {
+                val link = NetLink.connect(address)
+                pendingLink = link
+                val host = link.readHeader()
+                link.sendHeader(NetLink.Header(family(game), game.title, game.fileName, 0))
+                if (host.family != family(game)) throw java.io.IOException(getString(R.string.link_mismatch))
+                runOnUiThread { linkDialog?.setMessage("Linking with ${host.title}…") }
+                val friend = link.readGame()
+                link.sendGame(NetLink.Game(rom, save))
+                runOnUiThread {
+                    linkDialog?.dismiss()
+                    startWifiLinked(link, 1, host.fileName, friend.rom, friend.save, game.fileName, rom, save, host.clock)
+                }
+            } catch (e: Exception) {
+                wifiLinkFailed(e)
+            }
+        }, "wifi-join").start()
+    }
+
+    private fun wifiLinkFailed(e: Exception) {
+        val cancelled = linkCancelled
+        pendingLink?.close()
+        pendingLink = null
+        runOnUiThread {
+            stopAnnouncing()
+            linkDialog?.dismiss()
+            if (!cancelled)
+                Toast.makeText(this, "Wi‑Fi link failed: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun stopAnnouncing() {
+        beacon?.shutdown(); beacon = null
+        scanner?.shutdown(); scanner = null
+        try { hostServer?.close() } catch (_: Exception) {}
+        hostServer = null
+        multicastLock?.release(); multicastLock = null
+    }
+
+    private fun cancelWifiLink() {
+        linkCancelled = true
+        stopAnnouncing()
+        pendingLink?.close()
+        pendingLink = null
+    }
+
+    /**
+     * Both phones build the same pair: player 1 is the host's game, player 2 the joiner's.
+     * The built-in BIOS and the host's clock are used on both so the copies match exactly.
+     */
+    private fun startWifiLinked(link: NetLink, localPlayer: Int, name1: String, rom1: ByteArray, save1: ByteArray,
+                                name2: String, rom2: ByteArray, save2: ByteArray, clock: Long) {
+        pendingLink = null
+        var c1: NativeCore? = null
+        var c2: NativeCore? = null
+        try {
+            c1 = NativeCore.open(rom1, name1)
+            c2 = NativeCore.open(rom2, name2)
+            if (!c1.link(c2)) throw IllegalArgumentException(getString(R.string.link_mismatch))
+            for ((c, s) in listOf(c1 to save1, c2 to save2)) {
+                c.setFixedClock(clock)
+                if (s.isNotEmpty()) c.saveRam = s
+            }
+            stopGame()
+            core = c1
+            core2 = c2
+            romName = if (localPlayer == 0) name1 else name2
+            saveName2 = ""
+            currentSlot = 1
+            link.startPlaying()
+            netPlay = NetPlay(link, localPlayer) { reason ->
+                if (netPlay?.link === link) {
+                    Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+                    stopGame()
+                    showStartScreen()
+                }
+            }
+            showGameScreen(if (localPlayer == 0) c1 else c2)
+        } catch (e: Exception) {
+            link.close()
+            c2?.close()
+            c1?.close()
+            Toast.makeText(this, e.message ?: "Could not link these games", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun readGame(game: Game): ByteArray? {
         val bytes = try {
             contentResolver.openInputStream(Uri.parse(game.uri))?.use { it.readBytes() }
@@ -398,6 +599,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val c = core ?: return Rect(0, 0, w, h)
         val portrait = h > w
         val c2 = core2
+        if (c2 != null && netPlay != null) {
+            // Network link: only this phone's game, laid out like a single game.
+            val g = if (player == 1) c2 else c
+            val box = if (portrait) Rect(0, 24, w, (h * 0.55f).toInt() + 24) else Rect(0, 0, w, h)
+            return ScreenSettings.place(box, g.width, g.height, screenSettings.scale)
+        }
         if (c2 != null) {
             // Two linked games: stacked in portrait, side by side in landscape.
             val box = when {
@@ -429,13 +636,17 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val c = core ?: return
         if (!surfaceReady || thread != null) return
         thread = EmulatorThread(c, surface!!.holder, { touchButtons or keyButtons or stickButtons }, ::screenArea,
-            screenSettings, core2) { message ->
+            screenSettings, core2, netPlay) { message ->
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }.also { it.start() }
         gamepad?.fastForwardOn = false
     }
 
     private fun setFastForward(on: Boolean) {
+        if (on && netPlay != null) {
+            Toast.makeText(this, getString(R.string.wifi_no_ff), Toast.LENGTH_SHORT).show()
+            return
+        }
         thread?.fastForward = on
         gamepad?.fastForwardOn = on
     }
@@ -502,6 +713,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun stopGame() {
         stopThread()
+        netPlay?.link?.close()
+        netPlay = null
         val a = core
         val b = core2
         if (a != null && b != null) a.unlink(b)
@@ -522,6 +735,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun writeSave() {
         val c = core ?: return
+        val n = netPlay
+        if (n != null) {
+            // Network link: only this phone's own game is saved; the friend's copy is thrown away.
+            val mine = (if (n.localPlayer == 0) c else core2)?.saveRam ?: return
+            if (mine.isNotEmpty()) saveFile().writeBytes(mine)
+            return
+        }
         val data = c.saveRam
         if (data.isNotEmpty()) saveFile().writeBytes(data)
         val c2 = core2 ?: return
@@ -574,7 +794,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         t.paused = true
         var keepPaused = false
         val rows = mutableListOf<Pair<String, () -> Unit>>()
-        if (core2 != null) rows += "Give the controls to the other game" to { switchPlayer() }
+        if (core2 != null && netPlay == null) rows += "Give the controls to the other game" to { switchPlayer() }
+        if (netPlay != null) rows += "End the Wi‑Fi link" to { stopGame(); showStartScreen() }
         rows += "Screen options" to { keepPaused = true; showScreenOptions() }
         rows += "Move and resize on-screen buttons" to { keepPaused = true; startLayoutEditor() }
         rows += "On-screen buttons opacity" to { keepPaused = true; showOpacityDialog() }

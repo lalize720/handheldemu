@@ -13,4 +13,8 @@
     <string name="link_started">Linked! Tap a game to give it the controls. Its sound plays.</string>
     <string name="link_no_states">Save states are off while two games are linked. In-game saves still work.</string>
     <string name="link_mismatch">These two games can\'t link. Game Boy and Game Boy Color games link with each other; GBA games link with GBA games.</string>
+    <string name="wifi_link_intro">Both phones must be on the same Wi‑Fi. One phone hosts, the other joins. Each player picks their own game; the two games are linked as if by a cable. Your game and save are sent to your friend\'s phone (and theirs to yours) so both phones can run both games.</string>
+    <string name="wifi_host_waiting">On your friend\'s phone, open their game\'s options and choose Link with a friend\'s phone, then Join.\n\nThis phone\'s address: %1$s</string>
+    <string name="wifi_link_started">Linked over Wi‑Fi! Save states and fast-forward are off while linked; in-game saves still work.</string>
+    <string name="wifi_no_ff">Fast-forward is off during a Wi‑Fi link.</string>
 </resources>

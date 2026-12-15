@@ -4,11 +4,15 @@
 //  - GBA (optional ROM argument, built by tools/gba-link-test/build.sh): a
 //    multiplayer transfer followed by a normal-mode 32-bit transfer.
 // Results are read back from battery-backed cartridge RAM.
+//  - Network link play runs both games on both phones and only sends buttons, so
+//    two copies fed the same buttons must stay identical (extra ROM arguments).
 #include <emu/core.h>
 
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <memory>
+#include <string>
 #include <vector>
 
 namespace {
@@ -71,6 +75,7 @@ bool testGameBoy() {
 bool testGba(const char* path) {
     std::ifstream f(path, std::ios::binary);
     std::vector<uint8_t> rom((std::istreambuf_iterator<char>(f)), {});
+    if (emu::detectSystem(rom, path) != emu::System::GBA) return true;  // not the GBA test ROM
     auto a = emu::createCore(emu::System::GBA);
     auto b = emu::createCore(emu::System::GBA);
     if (!a->loadRom(rom) || !b->loadRom(rom)) return check(false, "load GBA link test ROM");
@@ -94,11 +99,49 @@ bool testGba(const char* path) {
     return ok;
 }
 
+// Two "phones", each running both linked games with the same buttons and a fixed
+// clock, must produce identical pictures frame after frame.
+bool testReplica(const char* path) {
+    std::ifstream f(path, std::ios::binary);
+    std::vector<uint8_t> rom((std::istreambuf_iterator<char>(f)), {});
+    const emu::System sys = emu::detectSystem(rom, path);
+    std::unique_ptr<emu::Core> c[2][2];
+    for (auto& phone : c)
+        for (auto& core : phone) {
+            core = emu::createCore(sys);
+            if (!core || !core->loadRom(rom)) return check(false, "load ROM for replica test");
+            core->setFixedClock(1741064767);
+        }
+    for (auto& phone : c) emu::linkCores(*phone[0], *phone[1]);
+    uint32_t seed = 12345;
+    bool same = true;
+    int frame = 0;
+    for (; frame < 900 && same; ++frame) {
+        seed = seed * 1103515245u + 12345u;
+        uint32_t b1 = (seed >> 16) & 0x3FF, b2 = (seed >> 6) & 0x3FF;
+        for (auto& phone : c) {
+            phone[0]->setButtons(b1);
+            phone[1]->setButtons(b2);
+            emu::runLinkedFrame(*phone[0], *phone[1]);
+        }
+        for (int p = 0; p < 2; ++p) {
+            const uint32_t* x = c[0][p]->framebuffer();
+            const uint32_t* y = c[1][p]->framebuffer();
+            for (int i = 0; i < c[0][p]->width() * c[0][p]->height(); ++i) same &= x[i] == y[i];
+        }
+    }
+    for (auto& phone : c) emu::unlinkCores(*phone[0], *phone[1]);
+    std::string what = std::string("two phones stay identical for 900 frames: ") + path;
+    if (!same) what += " (differs at frame " + std::to_string(frame) + ")";
+    return check(same, what.c_str());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     bool ok = testGameBoy();
     if (argc > 1) ok &= testGba(argv[1]);
+    for (int i = 1; i < argc; ++i) ok &= testReplica(argv[i]);
     std::printf(ok ? "Link test passed\n" : "Link test FAILED\n");
     return ok ? 0 : 1;
 }
