@@ -67,7 +67,10 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
 
 - Start screen with an "Open ROM" button (system file picker, any folder).
 - Game screen with on-screen d-pad, A, B, Start, Select (L/R for GBA).
-- Physical controllers and keyboards work (arrows, Z/X, Enter, Backspace, A/S).
+- MENU button: move and resize the on-screen buttons (drag, pinch, or Smaller/Bigger; separate
+  portrait and landscape layouts), change their opacity, hide them while a controller is in use,
+  and set up controller buttons (saved per controller). Analog sticks work as the d-pad.
+- Physical controllers and keyboards work out of the box (keyboard: arrows, Z/X, Enter, Backspace, A/S).
 - Battery saves are written to app storage when the game is paused or closed.
 - Save states: SAVE / LOAD open a list of 5 slots per game with the time each was saved.
   On a keyboard, F2 / F4 quick-save and quick-load the current slot and 1-5 pick the slot.

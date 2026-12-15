@@ -1,5 +1,6 @@
 package dev.handheldemu
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
@@ -12,12 +13,14 @@ import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
@@ -157,10 +160,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     // ------------------------------------------------------------ game screen
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun showGameScreen(core: NativeCore) {
         val root = FrameLayout(this)
         val sv = SurfaceView(this).also { it.holder.addCallback(this) }
-        val pad = GamepadView(this).apply {
+        val pad = GamepadView(this, settings).apply {
             showShoulders = core.systemName.contains("Advance")
             onButtonsChanged = { touchButtons = it }
             onAction = { action ->
@@ -168,11 +172,19 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     GamepadView.ACTION_SAVE -> showSlotPicker(save = true)
                     GamepadView.ACTION_LOAD -> showSlotPicker(save = false)
                     GamepadView.ACTION_FAST_FORWARD -> setFastForward(thread?.fastForward != true)
+                    GamepadView.ACTION_MENU -> showMenu()
                 }
             }
         }
+        // Touching the screen brings hidden on-screen buttons back.
+        sv.setOnTouchListener { _, _ ->
+            if (pad.visibility != View.VISIBLE) pad.visibility = View.VISIBLE
+            true
+        }
         root.addView(sv, FrameLayout.LayoutParams(-1, -1))
         root.addView(pad, FrameLayout.LayoutParams(-1, -1))
+        rootLayout = root
+        editBar = null
         surface = sv
         gamepad = pad
         setContentView(root)
@@ -211,7 +223,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private fun startGame() {
         val c = core ?: return
         if (!surfaceReady || thread != null) return
-        thread = EmulatorThread(c, surface!!.holder, { touchButtons or keyButtons }, ::screenArea) { message ->
+        thread = EmulatorThread(c, surface!!.holder, { touchButtons or keyButtons or stickButtons }, ::screenArea) { message ->
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }.also { it.start() }
         gamepad?.fastForwardOn = false
@@ -318,27 +330,119 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    // ------------------------------------------------------------ menu and control settings
+
+    private val settings by lazy { ControlSettings(this) }
+    private var rootLayout: FrameLayout? = null
+    private var editBar: View? = null
+    private var lastInputDevice: InputDevice? = null
+
+    /** Pauses the game and offers the control options. */
+    private fun showMenu() {
+        val t = thread ?: return
+        t.paused = true
+        val items = arrayOf(
+            "Move and resize on-screen buttons",
+            "On-screen buttons opacity",
+            (if (settings.autoHide) "✓ " else "    ") + "Hide on-screen buttons while using a controller",
+            "Set up controller buttons",
+            "Reset controller buttons",
+        )
+        var keepPaused = false
+        AlertDialog.Builder(this)
+            .setTitle("Menu")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> { keepPaused = true; startLayoutEditor() }
+                    1 -> { keepPaused = true; showOpacityDialog() }
+                    2 -> {
+                        settings.autoHide = !settings.autoHide
+                        if (!settings.autoHide) gamepad?.visibility = View.VISIBLE
+                    }
+                    3 -> {
+                        keepPaused = true
+                        ControllerSetup(this, settings) { resume() }.start(lastInputDevice)
+                    }
+                    4 -> {
+                        settings.resetMapping(lastInputDevice)
+                        Toast.makeText(this, "Controller buttons reset to defaults", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .setNegativeButton("Back to game", null)
+            .setOnDismissListener { if (!keepPaused) resume() }
+            .show()
+    }
+
+    private fun resume() {
+        keyButtons = 0
+        thread?.paused = false
+    }
+
+    private fun showOpacityDialog() {
+        val bar = SeekBar(this).apply {
+            max = 90
+            progress = settings.opacityPercent - 10
+            setPadding(48, 48, 48, 48)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar, value: Int, fromUser: Boolean) {
+                    settings.opacityPercent = value + 10
+                    gamepad?.applyOpacity()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar) {}
+            })
+        }
+        AlertDialog.Builder(this)
+            .setTitle("On-screen buttons opacity")
+            .setView(bar)
+            .setPositiveButton(android.R.string.ok, null)
+            .setOnDismissListener { resume() }
+            .show()
+    }
+
+    /** Edit mode: drag buttons, pinch or use Smaller/Bigger, Reset, Done. */
+    private fun startLayoutEditor() {
+        val pad = gamepad ?: return
+        val root = rootLayout ?: return
+        pad.visibility = View.VISIBLE
+        pad.editMode = true
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(0xCC1B2236.toInt())
+            setPadding(16, 8, 16, 8)
+        }
+        fun button(text: String, action: () -> Unit) = bar.addView(Button(this).apply {
+            this.text = text
+            setOnClickListener { action() }
+        })
+        button("Smaller") { pad.scaleSelected(0.9f) }
+        button("Bigger") { pad.scaleSelected(1.1f) }
+        button("Reset") { pad.resetLayout() }
+        button("Done") {
+            pad.editMode = false
+            root.removeView(bar)
+            editBar = null
+            resume()
+        }
+        root.addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        editBar = bar
+        Toast.makeText(this, "Drag a button to move it. Pinch or use Smaller/Bigger to resize the selected one.", Toast.LENGTH_LONG).show()
+    }
+
     // ------------------------------------------------------------ physical controllers / keyboards
 
-    private fun keyMask(keyCode: Int): Int = when (keyCode) {
-        KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_X -> NativeCore.A
-        KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_Z -> NativeCore.B
-        KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_DEL -> NativeCore.SELECT
-        KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_ENTER -> NativeCore.START
-        KeyEvent.KEYCODE_DPAD_UP -> NativeCore.UP
-        KeyEvent.KEYCODE_DPAD_DOWN -> NativeCore.DOWN
-        KeyEvent.KEYCODE_DPAD_LEFT -> NativeCore.LEFT
-        KeyEvent.KEYCODE_DPAD_RIGHT -> NativeCore.RIGHT
-        KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_A -> NativeCore.L
-        KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_S -> NativeCore.R
-        else -> 0
+    private fun usedController(event: android.view.InputEvent) {
+        lastInputDevice = event.device
+        val source = event.source
+        val isPad = source and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD ||
+            source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK
+        if (isPad && settings.autoHide && gamepad?.editMode != true) gamepad?.visibility = View.GONE
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (core != null) {
             when (keyCode) {
-                // Hold R2 (controller) or Space (keyboard) to fast-forward.
-                KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_SPACE -> { setFastForward(true); return true }
                 // F2 / F4 quick-save and quick-load the current slot; 1-5 on a keyboard pick the slot.
                 KeyEvent.KEYCODE_F2 -> { if (event.repeatCount == 0) saveToSlot(currentSlot); return true }
                 KeyEvent.KEYCODE_F4 -> { if (event.repeatCount == 0) loadFromSlot(currentSlot); return true }
@@ -349,21 +453,37 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 }
             }
         }
-        val m = keyMask(keyCode)
-        if (core == null || m == 0) return super.onKeyDown(keyCode, event)
-        keyButtons = keyButtons or m
-        if (event.source and InputDevice.SOURCE_GAMEPAD != 0) gamepad?.visibility = View.GONE
+        val bits = settings.mapping(event.device)[keyCode] ?: 0
+        if (core == null || bits == 0) return super.onKeyDown(keyCode, event)
+        usedController(event)
+        if (bits and GamepadView.ACTION_FAST_FORWARD != 0) setFastForward(true)
+        keyButtons = keyButtons or (bits and 0x3FF)
         return true
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (core != null && (keyCode == KeyEvent.KEYCODE_BUTTON_R2 || keyCode == KeyEvent.KEYCODE_SPACE)) {
-            setFastForward(false)
-            return true
-        }
-        val m = keyMask(keyCode)
-        if (core == null || m == 0) return super.onKeyUp(keyCode, event)
-        keyButtons = keyButtons and m.inv()
+        val bits = settings.mapping(event.device)[keyCode] ?: 0
+        if (core == null || bits == 0) return super.onKeyUp(keyCode, event)
+        if (bits and GamepadView.ACTION_FAST_FORWARD != 0) setFastForward(false)
+        keyButtons = keyButtons and (bits and 0x3FF).inv()
+        return true
+    }
+
+    // Analog sticks and hat switches act as the d-pad.
+    @Volatile private var stickButtons = 0
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        val joystick = event.source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK
+        if (core == null || !joystick || event.action != MotionEvent.ACTION_MOVE) return super.onGenericMotionEvent(event)
+        usedController(event)
+        val x = event.getAxisValue(MotionEvent.AXIS_X) + event.getAxisValue(MotionEvent.AXIS_HAT_X)
+        val y = event.getAxisValue(MotionEvent.AXIS_Y) + event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+        var m = 0
+        if (x > STICK_DEAD_ZONE) m = m or NativeCore.RIGHT
+        if (x < -STICK_DEAD_ZONE) m = m or NativeCore.LEFT
+        if (y > STICK_DEAD_ZONE) m = m or NativeCore.DOWN
+        if (y < -STICK_DEAD_ZONE) m = m or NativeCore.UP
+        stickButtons = m
         return true
     }
 
@@ -371,5 +491,6 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         private const val REQUEST_ROM = 1
         private const val REQUEST_BIOS = 2
         private const val STATE_SLOTS = 5
+        private const val STICK_DEAD_ZONE = 0.5f
     }
 }
