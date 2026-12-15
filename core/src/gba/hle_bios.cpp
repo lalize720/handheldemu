@@ -29,6 +29,49 @@ bool Gba::intrWait(bool discardOld, uint16_t mask) {
     return false;
 }
 
+namespace {
+// The BIOS's fixed-point arctangent, with 32-bit wrap-around like the ARM code.
+inline int32_t mulw(int32_t a, int32_t b) { return int32_t(uint32_t(a) * uint32_t(b)); }
+
+int32_t biosArcTan(int32_t i, int32_t& a, int32_t& b) {
+    a = -(mulw(i, i) >> 14);
+    b = (mulw(0xA9, a) >> 14) + 0x390;
+    b = (mulw(b, a) >> 14) + 0x91C;
+    b = (mulw(b, a) >> 14) + 0xFB6;
+    b = (mulw(b, a) >> 14) + 0x16AA;
+    b = (mulw(b, a) >> 14) + 0x2081;
+    b = (mulw(b, a) >> 14) + 0x3651;
+    b = (mulw(b, a) >> 14) + 0xA2F9;
+    return mulw(i, b) >> 16;
+}
+
+int32_t biosArcTan2(int32_t x, int32_t y, uint32_t& r1) {
+    int32_t a = 0, b = 0;
+    auto at = [&](int32_t num, int32_t den) {
+        int32_t q = den ? int32_t(int64_t(mulw(num, 1 << 14)) / den) : 0;
+        int32_t v = biosArcTan(q, a, b);
+        r1 = uint32_t(a);
+        return v;
+    };
+    if (!y) return x >= 0 ? 0 : 0x8000;
+    if (!x) return y >= 0 ? 0x4000 : 0xC000;
+    if (y >= 0) {
+        if (x >= 0) {
+            if (x >= y) return at(y, x);
+        } else if (-x >= y) {
+            return at(y, x) + 0x8000;
+        }
+        return 0x4000 - at(x, y);
+    }
+    if (x <= 0) {
+        if (-x > -y) return at(y, x) + 0x8000;
+    } else if (x >= -y) {
+        return at(y, x) + 0x10000;
+    }
+    return 0xC000 - at(x, y);
+}
+}  // namespace
+
 bool Gba::hleSwi(uint32_t number) {
     uint32_t* r = cpu_.r;
     biosLatch_ = 0xE3A02004;  // what the real BIOS leaves on the bus after a SWI
@@ -96,24 +139,17 @@ bool Gba::hleSwi(uint32_t number) {
             r[0] = res;
             return true;
         }
-        case 0x09: {  // ArcTan (the BIOS polynomial)
-            int32_t x = int32_t(r[0]);
-            int32_t a = -((x * x) >> 14);
-            int32_t b = ((0xA9 * a) >> 14) + 0x390;
-            b = ((b * a) >> 14) + 0x91C;
-            b = ((b * a) >> 14) + 0xFB6;
-            b = ((b * a) >> 14) + 0x16AA;
-            b = ((b * a) >> 14) + 0x2081;
-            b = ((b * a) >> 14) + 0x3651;
-            b = ((b * a) >> 14) + 0xA2F9;
-            r[0] = uint32_t((x * b) >> 16);
+        case 0x09: {  // ArcTan: r0 = result, r1/r3 hold the BIOS's intermediate values
+            int32_t a = 0, b = 0;
+            r[0] = uint32_t(biosArcTan(int32_t(r[0]), a, b));
+            r[1] = uint32_t(a);
+            r[3] = uint32_t(b);
             return true;
         }
         case 0x0A: {  // ArcTan2
-            double x = int16_t(r[0]), y = int16_t(r[1]);
-            double ang = std::atan2(y, x);
-            if (ang < 0) ang += 2 * kPi;
-            r[0] = uint32_t(std::lround(ang / (2 * kPi) * 65536.0)) & 0xFFFF;
+            int32_t x = int32_t(r[0]), y = int32_t(r[1]);
+            r[0] = uint16_t(biosArcTan2(x, y, r[1]));
+            r[3] = 0x170;
             return true;
         }
         case 0x0B: {  // CpuSet
