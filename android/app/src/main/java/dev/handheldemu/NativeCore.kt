@@ -22,6 +22,15 @@ class NativeCore private constructor(private var handle: Long) : AutoCloseable {
     /** Uses a BIOS dump the player supplied. Returns false if it doesn't fit this system. */
     fun loadBios(data: ByteArray): Boolean = nativeLoadBios(handle, data)
 
+    /** True for GB/GBC, false for GBA: only games of the same family can be linked. */
+    val isGameBoyFamily: Boolean get() = !systemName.contains("Advance")
+
+    /** Connects a link cable to [other]; this game is player 1. False if they can't link. */
+    fun link(other: NativeCore): Boolean = nativeLink(handle, other.handle)
+
+    /** Disconnects the cable. Call before closing either game. */
+    fun unlink(other: NativeCore) = nativeUnlink(handle, other.handle)
+
     var saveRam: ByteArray
         get() = nativeGetSaveRam(handle)
         set(value) = nativeSetSaveRam(handle, value)
@@ -50,6 +59,10 @@ class NativeCore private constructor(private var handle: Long) : AutoCloseable {
         const val R = 1 shl 8
         const val L = 1 shl 9
 
+        /** Runs two linked games for one frame in lockstep. Call only from the emulator thread. */
+        fun runLinkedFrame(a: NativeCore, b: NativeCore, buttonsA: Int, buttonsB: Int, pixelsA: IntArray, pixelsB: IntArray) =
+            nativeRunLinkedFrame(a.handle, b.handle, buttonsA, buttonsB, pixelsA, pixelsB)
+
         /** Creates a core for the ROM, or throws with a readable message. */
         fun open(rom: ByteArray, fileName: String): NativeCore {
             val error = arrayOfNulls<String>(1)
@@ -73,5 +86,8 @@ class NativeCore private constructor(private var handle: Long) : AutoCloseable {
         @JvmStatic private external fun nativeSaveState(handle: Long): ByteArray
         @JvmStatic private external fun nativeLoadState(handle: Long, data: ByteArray): Boolean
         @JvmStatic private external fun nativeLoadBios(handle: Long, data: ByteArray): Boolean
+        @JvmStatic private external fun nativeLink(a: Long, b: Long): Boolean
+        @JvmStatic private external fun nativeUnlink(a: Long, b: Long)
+        @JvmStatic private external fun nativeRunLinkedFrame(a: Long, b: Long, buttonsA: Int, buttonsB: Int, pixelsA: IntArray, pixelsB: IntArray)
     }
 }

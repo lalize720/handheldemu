@@ -35,6 +35,9 @@ import kotlin.math.min
 class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private var core: NativeCore? = null
+    // Linked play: the second game (player 2) and the name its save file uses.
+    private var core2: NativeCore? = null
+    private var saveName2 = ""
     private var thread: EmulatorThread? = null
     private var romName = ""
     private var surfaceReady = false
@@ -118,13 +121,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private fun showGameOptions(game: Game) {
         val hasSave = saveFileFor(game.fileName).exists()
         val states = stateFilesFor(game.fileName)
-        val items = mutableListOf("Play", "Remove from list")
-        if (hasSave || states.isNotEmpty()) items.add("Delete save data…")
+        val items = mutableListOf("Play", "Link with another game…", "Remove from list")
+        if (hasSave || states.isNotEmpty() || saveFileFor(player2SaveName(game.fileName)).exists())
+            items.add("Delete save data…")
         AlertDialog.Builder(this)
             .setTitle(game.title)
             .setItems(items.toTypedArray()) { _, which ->
                 when (items[which]) {
                     "Play" -> playGame(game)
+                    "Link with another game…" -> pickLinkPartner(game)
                     "Remove from list" -> {
                         library.remove(game.uri)
                         libraryScreen?.refresh()
@@ -139,7 +144,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun confirmDeleteSaves(game: Game, hasSave: Boolean, states: List<File>) {
         val what = buildList {
-            if (hasSave) add("the in-game save")
+            if (hasSave || saveFileFor(player2SaveName(game.fileName)).exists()) add("the in-game save")
             if (states.isNotEmpty()) add("${states.size} save state" + if (states.size > 1) "s" else "")
         }.joinToString(" and ")
         AlertDialog.Builder(this)
@@ -147,6 +152,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             .setMessage("This deletes $what for ${game.title}. It can't be undone.")
             .setPositiveButton("Delete") { _, _ ->
                 saveFileFor(game.fileName).delete()
+                saveFileFor(player2SaveName(game.fileName)).delete()
                 states.forEach { it.delete() }
                 Toast.makeText(this, "Save data deleted", Toast.LENGTH_SHORT).show()
             }
@@ -303,8 +309,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             }
         }
         // Touching the screen brings hidden on-screen buttons back.
-        sv.setOnTouchListener { _, _ ->
+        sv.setOnTouchListener { v, e ->
             if (pad.visibility != View.VISIBLE) pad.visibility = View.VISIBLE
+            // Linked play: tapping a game gives it the controls.
+            if (core2 != null && e.action == MotionEvent.ACTION_DOWN) {
+                val player = if (screenArea(v.width, v.height, 1).contains(e.x.toInt(), e.y.toInt())) 1 else 0
+                if (thread?.activePlayer != player) switchPlayer()
+            }
             true
         }
         root.addView(sv, FrameLayout.LayoutParams(-1, -1))
@@ -317,12 +328,87 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
             View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         title = "$romName (${core.systemName})"
+        if (core2 != null) Toast.makeText(this, getString(R.string.link_started), Toast.LENGTH_LONG).show()
+    }
+
+    // ------------------------------------------------------------ linked play (two games, one phone)
+
+    private fun switchPlayer() {
+        val t = thread ?: return
+        t.activePlayer = 1 - t.activePlayer
+        t.redrawRequested = true
+        Toast.makeText(this, "Controls: player ${t.activePlayer + 1}", Toast.LENGTH_SHORT).show()
+    }
+
+    /** Player 2's save file: its own game's save, or a separate one when both run the same game. */
+    private fun player2SaveName(fileName: String) = "$fileName.player2"
+
+    private fun isGbFamily(system: String) = system != "GBA"
+
+    private fun pickLinkPartner(first: Game) {
+        val partners = library.sorted().filter { isGbFamily(it.system) == isGbFamily(first.system) }
+        val labels = partners.map { if (it.uri == first.uri) "${it.title} (same game, second save)" else it.title }
+        AlertDialog.Builder(this)
+            .setTitle("Link ${first.title} with…")
+            .setItems(labels.toTypedArray()) { _, which -> startLinked(first, partners[which]) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun startLinked(a: Game, b: Game) {
+        val bytesA = readGame(a) ?: return
+        val bytesB = if (b.uri == a.uri) bytesA else readGame(b) ?: return
+        var c1: NativeCore? = null
+        var c2: NativeCore? = null
+        try {
+            c1 = NativeCore.open(bytesA, a.fileName)
+            c2 = NativeCore.open(bytesB, b.fileName)
+            if (!c1.link(c2)) throw IllegalArgumentException(getString(R.string.link_mismatch))
+            for (c in listOf(c1, c2)) {
+                if (c.systemName.contains("Advance") && biosFile().exists()) c.loadBios(biosFile().readBytes())
+            }
+            stopGame()
+            library.markPlayed(a.uri)
+            library.markPlayed(b.uri)
+            core = c1
+            core2 = c2
+            romName = a.fileName
+            saveName2 = if (b.uri == a.uri) player2SaveName(b.fileName) else b.fileName
+            currentSlot = 1
+            saveFile().takeIf { it.exists() }?.let { c1.saveRam = it.readBytes() }
+            saveFileFor(saveName2).takeIf { it.exists() }?.let { c2.saveRam = it.readBytes() }
+            showGameScreen(c1)
+        } catch (e: Exception) {
+            c2?.close()
+            c1?.close()
+            Toast.makeText(this, e.message ?: "Could not link these games", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun readGame(game: Game): ByteArray? {
+        val bytes = try {
+            contentResolver.openInputStream(Uri.parse(game.uri))?.use { it.readBytes() }
+        } catch (e: Exception) { null }
+        if (bytes == null) Toast.makeText(this, getString(R.string.game_missing), Toast.LENGTH_LONG).show()
+        return bytes
     }
 
     /** Where the game image goes: top of the screen in portrait, centred in landscape. */
-    private fun screenArea(w: Int, h: Int): Rect {
+    private fun screenArea(w: Int, h: Int, player: Int): Rect {
         val c = core ?: return Rect(0, 0, w, h)
         val portrait = h > w
+        val c2 = core2
+        if (c2 != null) {
+            // Two linked games: stacked in portrait, side by side in landscape.
+            val box = when {
+                portrait && player == 0 -> Rect(0, 24, w, 24 + (h * 0.6f).toInt() / 2)
+                portrait -> Rect(0, 24 + (h * 0.6f).toInt() / 2, w, 24 + (h * 0.6f).toInt())
+                player == 0 -> Rect(0, 0, w / 2, h)
+                else -> Rect(w / 2, 0, w, h)
+            }
+            val g = if (player == 0) c else c2
+            return ScreenSettings.place(box.apply { inset(6, 6) }, g.width, g.height, screenSettings.scale)
+        }
         val box = if (portrait) Rect(0, 24, w, (h * 0.55f).toInt() + 24) else Rect(0, 0, w, h)
         return ScreenSettings.place(box, c.width, c.height, screenSettings.scale)
     }
@@ -342,7 +428,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private fun startGame() {
         val c = core ?: return
         if (!surfaceReady || thread != null) return
-        thread = EmulatorThread(c, surface!!.holder, { touchButtons or keyButtons or stickButtons }, ::screenArea, screenSettings) { message ->
+        thread = EmulatorThread(c, surface!!.holder, { touchButtons or keyButtons or stickButtons }, ::screenArea,
+            screenSettings, core2) { message ->
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }.also { it.start() }
         gamepad?.fastForwardOn = false
@@ -367,18 +454,27 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         return file
     }
 
+    private fun linkedStatesOff(): Boolean {
+        if (core2 == null) return false
+        Toast.makeText(this, getString(R.string.link_no_states), Toast.LENGTH_SHORT).show()
+        return true
+    }
+
     private fun saveToSlot(slot: Int) {
+        if (linkedStatesOff()) return
         currentSlot = slot
         thread?.requestSaveState(stateFile(slot), "slot $slot")
     }
 
     private fun loadFromSlot(slot: Int) {
+        if (linkedStatesOff()) return
         currentSlot = slot
         thread?.requestLoadState(stateFile(slot), "slot $slot")
     }
 
     /** Pauses the game and lists the slots with the time each was saved. */
     private fun showSlotPicker(save: Boolean) {
+        if (linkedStatesOff()) return
         val t = thread ?: return
         t.paused = true
         val format = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
@@ -406,7 +502,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun stopGame() {
         stopThread()
-        core?.close()
+        val a = core
+        val b = core2
+        if (a != null && b != null) a.unlink(b)
+        b?.close()
+        core2 = null
+        a?.close()
         core = null
     }
 
@@ -423,6 +524,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val c = core ?: return
         val data = c.saveRam
         if (data.isNotEmpty()) saveFile().writeBytes(data)
+        val c2 = core2 ?: return
+        val data2 = c2.saveRam
+        if (data2.isNotEmpty()) saveFileFor(saveName2).writeBytes(data2)
     }
 
     override fun onPause() {
@@ -468,36 +572,27 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private fun showMenu() {
         val t = thread ?: return
         t.paused = true
-        val items = arrayOf(
-            "Screen options",
-            "Move and resize on-screen buttons",
-            "On-screen buttons opacity",
-            (if (settings.autoHide) "✓ " else "    ") + "Hide on-screen buttons while using a controller",
-            "Set up controller buttons",
-            "Reset controller buttons",
-        )
         var keepPaused = false
+        val rows = mutableListOf<Pair<String, () -> Unit>>()
+        if (core2 != null) rows += "Give the controls to the other game" to { switchPlayer() }
+        rows += "Screen options" to { keepPaused = true; showScreenOptions() }
+        rows += "Move and resize on-screen buttons" to { keepPaused = true; startLayoutEditor() }
+        rows += "On-screen buttons opacity" to { keepPaused = true; showOpacityDialog() }
+        rows += ((if (settings.autoHide) "✓ " else "    ") + "Hide on-screen buttons while using a controller") to {
+            settings.autoHide = !settings.autoHide
+            if (!settings.autoHide) gamepad?.visibility = View.VISIBLE
+        }
+        rows += "Set up controller buttons" to {
+            keepPaused = true
+            ControllerSetup(this, settings) { resume() }.start(lastInputDevice)
+        }
+        rows += "Reset controller buttons" to {
+            settings.resetMapping(lastInputDevice)
+            Toast.makeText(this, "Controller buttons reset to defaults", Toast.LENGTH_SHORT).show()
+        }
         AlertDialog.Builder(this)
             .setTitle("Menu")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> { keepPaused = true; showScreenOptions() }
-                    1 -> { keepPaused = true; startLayoutEditor() }
-                    2 -> { keepPaused = true; showOpacityDialog() }
-                    3 -> {
-                        settings.autoHide = !settings.autoHide
-                        if (!settings.autoHide) gamepad?.visibility = View.VISIBLE
-                    }
-                    4 -> {
-                        keepPaused = true
-                        ControllerSetup(this, settings) { resume() }.start(lastInputDevice)
-                    }
-                    5 -> {
-                        settings.resetMapping(lastInputDevice)
-                        Toast.makeText(this, "Controller buttons reset to defaults", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
+            .setItems(rows.map { it.first }.toTypedArray()) { _, which -> rows[which].second() }
             .setNegativeButton("Back to game", null)
             .setOnDismissListener { if (!keepPaused) resume() }
             .show()

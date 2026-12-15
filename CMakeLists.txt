@@ -14,6 +14,10 @@ target_link_libraries(emu_rtc_test PRIVATE emucore)
 add_executable(emu_apu_test tools/tests/apu_test.cpp)
 target_link_libraries(emu_apu_test PRIVATE emucore)
 
+# Link cable test: ./build/emu_link_test [tools/gba-link-test/linktest.gba]
+add_executable(emu_link_test tools/tests/link_test.cpp)
+target_link_libraries(emu_link_test PRIVATE emucore)
+
 # Save-state round trip test: ./build/emu_state_test <roms...>
 add_executable(emu_state_test tools/tests/state_test.cpp)
 target_link_libraries(emu_state_test PRIVATE emucore)

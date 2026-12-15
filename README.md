@@ -30,6 +30,11 @@ GBA (jsmolka `gba-tests`, run with `tools/run_gba_tests.sh`): `arm`, `thumb`, `m
 `tools/gba-demo/` is a small original GBA program (built with stock clang) that
 exercises backgrounds, sprites, blending, windows, interrupts and both kinds of sound.
 
+Link cable (two games on one phone): GB/GBC serial transfers, and GBA multiplayer and
+normal-mode transfers, with both games run in lockstep in 130-microsecond slices.
+`build/emu_link_test tools/gba-link-test/linktest.gba` checks both (build the GBA test ROM
+first with `tools/gba-link-test/build.sh`).
+
 The cartridge real-time clock (Pokemon Ruby/Sapphire/Emerald, detected from the ROM) uses
 the phone's local time; `build/emu_rtc_test` checks it.
 
@@ -84,11 +89,15 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
 - Screen options (MENU > Screen options, saved): size (pixel perfect, fit, stretch), filter (sharp,
   smooth, LCD grid, scanlines), colour correction that mimics the real GBC/GBA screens, and five
   colour palettes for original Game Boy games. Changes show immediately behind the menu.
+- Link cable: long-press a game in the library and choose "Link with another game…".
+  Both games run side by side (stacked in portrait); tap a game to give it the controls and
+  its sound. Linking the same game with itself gives player 2 its own separate save.
+  Save states are off while linked.
 - Fast-forward: the FF button toggles 4x speed; hold R2 on a controller or Space on a keyboard.
 
 ## Roadmap
 
 1. Try it on real devices, fix bugs found with homebrew games.
-2. Link cable (two games on one phone first).
+2. Link cable over Wi-Fi (two phones), then over the internet.
 3. GBA polish: mosaic, the remaining pipeline quirk, speed tuning on older phones.
 4. Optional: rewind, link cable, cheats, a desktop front end.

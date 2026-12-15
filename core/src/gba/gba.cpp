@@ -378,6 +378,8 @@ uint16_t Gba::readIo16(uint32_t off) const { return uint16_t(readIo8(off) | read
 uint8_t Gba::readIo8(uint32_t off) const {
     if (off >= 0x60 && off < 0xA0) return apu_.read8(off);
     switch (off) {
+        case 0x128: return uint8_t(sioControlRead());
+        case 0x129: return uint8_t(sioControlRead() >> 8);
         case 0x004: {
             uint8_t v = io_[4] & 0xF8;
             if (vcount_ >= 160 && vcount_ < 227) v |= 1;
@@ -402,6 +404,12 @@ uint8_t Gba::readIo8(uint32_t off) const {
 }
 
 void Gba::writeIo16(uint32_t off, uint16_t v) {
+    if (off == 0x128) {  // SIOCNT: apply mode and start bit together
+        io_[0x128] = uint8_t(v);
+        io_[0x129] = uint8_t(v >> 8);
+        sioControlWritten();
+        return;
+    }
     writeIo8(off, uint8_t(v));
     writeIo8(off + 1, uint8_t(v >> 8));
 }
@@ -415,6 +423,10 @@ void Gba::writeIo8(uint32_t off, uint8_t v) {
         case 0x202: case 0x203: io_[off] &= uint8_t(~v); return;  // IF: write 1 to acknowledge
         case 0x204: case 0x205: io_[off] = v; updateWaitStates(); return;
         case 0x130: case 0x131: return;
+        case 0x128: case 0x129:
+            io_[off] = v;
+            sioControlWritten();
+            return;
         case 0x301:
             io_[off] = v;
             cpu_.halted = true;  // Halt or Stop (Stop treated as Halt)
@@ -562,6 +574,8 @@ void Gba::tickTimers(int cycles) {
 // ------------------------------------------------------------------ video timing
 
 void Gba::tick(int cycles) {
+    time_ += uint64_t(cycles);
+    if (sioCycles_ > 0 && (sioCycles_ -= cycles) <= 0) { sioCycles_ = 0; sioFinish(); }
     tickTimers(cycles);
     apu_.tick(cycles);
     while (cycles > 0) {
@@ -593,23 +607,34 @@ void Gba::tick(int cycles) {
 
 void Gba::runFrame() {
     if (!loaded_) return;
+    beginFrame();
+    frameDone_ = false;
+    int guard = 0;
+    while (!frameDone_ && guard++ < 2000000) step();
+}
+
+void Gba::runUntil(uint64_t time) {
+    if (!loaded_) return;
+    while (time_ < time) step();
+}
+
+void Gba::step() {
+    int c = cpu_.step();
+    if (cpu_.halted && c == 0) {
+        // Skip ahead while halted, a few cycles at a time.
+        int toEvent = (lineCycles_ < kHblankStart ? kHblankStart : kCyclesPerLine) - lineCycles_;
+        c = std::max(1, std::min(toEvent, 64));
+    }
+    tick(c);
+}
+
+void Gba::beginFrame() {
     // Keypad interrupt.
     uint16_t keycnt = load<uint16_t>(&io_[0x132]);
     if (keycnt & (1 << 14)) {
         uint16_t sel = keycnt & 0x3FF, held = uint16_t(buttons_ & 0x3FF);
         bool hit = (keycnt & (1 << 15)) ? (held & sel) == sel : (held & sel) != 0;
         if (hit) requestInterrupt(12);
-    }
-    frameDone_ = false;
-    int guard = 0;
-    while (!frameDone_ && guard++ < 2000000) {
-        int c = cpu_.step();
-        if (cpu_.halted && c == 0) {
-            // Skip ahead while halted, a few cycles at a time.
-            int toEvent = (lineCycles_ < kHblankStart ? kHblankStart : kCyclesPerLine) - lineCycles_;
-            c = std::max(1, std::min(toEvent, 64));
-        }
-        tick(c);
     }
 }
 
@@ -618,6 +643,109 @@ std::vector<uint8_t> Gba::saveRam() const { return backup_.data(); }
 void Gba::loadSaveRam(const std::vector<uint8_t>& data) {
     auto& mem = backup_.data();
     std::copy_n(data.begin(), std::min(data.size(), mem.size()), mem.begin());
+}
+
+// ------------------------------------------------------------------ serial port / link cable
+//
+// Two Gba instances can be joined with connectLink(). Supported modes:
+//  - Multiplayer (SIOCNT mode 2), used by Pokemon Ruby/Sapphire/Emerald/FireRed/LeafGreen
+//    and most link games: the parent starts a transfer and every GBA receives everyone's
+//    SIOMLT_SEND in SIOMULTI0-3 (player 1 first; missing players read FFFF).
+//  - Normal 8/32-bit (modes 0/1): the side using the internal clock swaps SIODATA with the
+//    side waiting on the external clock.
+// UART and general-purpose modes are not emulated.
+
+Gba::~Gba() {
+    if (link_ && link_->link_ == this) link_->link_ = nullptr;
+}
+
+bool Gba::connectLink(Core* other, bool parent) {
+    if (!other) { link_ = nullptr; return true; }
+    auto* g = dynamic_cast<Gba*>(other);
+    if (!g) return false;
+    link_ = g;
+    linkParent_ = parent;
+    return true;
+}
+
+int Gba::sioMode() const {
+    if (io_[0x135] & 0x80) return -1;  // RCNT: general purpose / JOY bus
+    return (io_[0x129] >> 4) & 3;
+}
+
+uint16_t Gba::sioControlRead() const {
+    uint16_t v = uint16_t(io_[0x128] | io_[0x129] << 8);
+    int mode = sioMode();
+    if (mode == 2) {
+        v &= uint16_t(~0x007C);
+        if (!link_ || !linkParent_) v |= 0x04;  // SI: 0 = parent, 1 = child
+        if (link_) v |= 0x08;                   // SD: all GBAs ready
+        if (link_ && !linkParent_) v |= 0x10;   // multiplayer ID (1 = child)
+    } else if (mode == 0 || mode == 1) {
+        v &= uint16_t(~0x0004);
+        // SI reads the other side's SO (bit 3 of its SIOCNT); no cable reads high.
+        if (!link_ || (link_->io_[0x128] & 0x08)) v |= 0x04;
+    }
+    return v;
+}
+
+void Gba::sioControlWritten() {
+    bool start = io_[0x128] & 0x80;
+    bool rising = start && !sioStartSeen_;
+    sioStartSeen_ = start;
+    if (!rising) return;
+    int mode = sioMode();
+    if (mode == 2) {
+        if (link_ && !linkParent_) {
+            io_[0x128] &= 0x7F;  // only the parent can start a multiplayer transfer
+            sioStartSeen_ = false;
+            return;
+        }
+        static const int baud[4] = {9600, 38400, 57600, 115200};
+        // A start bit, 16 data bits and a stop bit per GBA, plus the gaps between them.
+        sioCycles_ = 16777216 / baud[io_[0x128] & 3] * 40;
+        if (link_) { link_->io_[0x128] |= 0x80; link_->sioStartSeen_ = true; }  // child: busy
+    } else if (mode == 0 || mode == 1) {
+        if (!(io_[0x128] & 1)) return;  // external clock: wait for the other side to clock us
+        int bits = mode == 1 ? 32 : 8;
+        sioCycles_ = bits * ((io_[0x128] & 2) ? 8 : 64);  // 2 MHz or 256 kHz
+    }
+}
+
+void Gba::sioRaise(Gba& g) {
+    g.io_[0x128] &= 0x7F;
+    g.sioStartSeen_ = false;
+    if (g.io_[0x129] & 0x40) g.requestInterrupt(7);
+}
+
+void Gba::sioFinish() {
+    int mode = sioMode();
+    if (mode == 2) {
+        uint16_t data[4] = {load<uint16_t>(&io_[0x12A]), 0xFFFF, 0xFFFF, 0xFFFF};
+        if (link_ && link_->sioMode() == 2) data[1] = load<uint16_t>(&link_->io_[0x12A]);
+        for (Gba* g : {this, link_}) {
+            if (!g || (g != this && g->sioMode() != 2)) continue;
+            for (int i = 0; i < 4; ++i) store<uint16_t>(&g->io_[0x120 + i * 2], data[i]);
+            sioRaise(*g);
+        }
+        return;
+    }
+    if (mode == 0 || mode == 1) {
+        Gba* peer = link_;
+        bool peerReady = peer && peer->sioMode() == mode && (peer->io_[0x128] & 0x81) == 0x80;
+        if (mode == 1) {
+            uint32_t mine = load<uint32_t>(&io_[0x120]);
+            uint32_t theirs = peerReady ? load<uint32_t>(&peer->io_[0x120]) : 0xFFFFFFFFu;
+            store<uint32_t>(&io_[0x120], theirs);
+            if (peerReady) store<uint32_t>(&peer->io_[0x120], mine);
+        } else {
+            uint8_t mine = io_[0x12A];
+            io_[0x12A] = peerReady ? peer->io_[0x12A] : 0xFF;
+            if (peerReady) peer->io_[0x12A] = mine;
+        }
+        if (peerReady) sioRaise(*peer);
+        sioRaise(*this);
+    }
 }
 
 }  // namespace emu::gba
