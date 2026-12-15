@@ -141,6 +141,10 @@ public:
     void write(uint16_t addr, uint8_t v);
     void frameSequencerStep();  // called on DIV bit falling edge (512 Hz)
     size_t drain(int16_t* out, size_t maxFrames);
+    // Current mixed output of the four channels (range about +-480), before filtering.
+    // The GBA reuses these channels and does its own resampling.
+    void mix(int& left, int& right) const;
+    void setBuffered(bool on) { buffered_ = on; }
     static constexpr int kSampleRate = 48000;
 
 private:
@@ -166,6 +170,7 @@ private:
     int seqStep_ = 0;
     double sampleAcc_ = 0;
     double capL_ = 0, capR_ = 0;  // high-pass filter state
+    bool buffered_ = true;
     std::vector<int16_t> buffer_;
 
     void trigger(int n);

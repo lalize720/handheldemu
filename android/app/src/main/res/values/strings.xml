@@ -2,4 +2,9 @@
     <string name="app_name">HandheldEmu</string>
     <string name="open_rom">Open ROM</string>
     <string name="intro">Load your own Game Boy, Game Boy Color or Game Boy Advance ROM (.gb, .gbc, .gba). No games or BIOS files are included.</string>
+    <string name="add_bios">Add GBA BIOS (optional)</string>
+    <string name="remove_bios">Remove GBA BIOS</string>
+    <string name="bios_note">GBA games run without a BIOS. If you dumped the BIOS from your own console, adding it can help a few games.</string>
+    <string name="bios_bad">That is not a GBA BIOS file (it must be exactly 16 KB)</string>
+    <string name="bios_ok">GBA BIOS added</string>
 </resources>

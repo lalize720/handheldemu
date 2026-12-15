@@ -10,12 +10,21 @@ No games or BIOS files are included. Players load their own ROM files.
 |---|---|
 | Game Boy | Playable core: CPU, graphics, timers, sound, MBC1/2/3/5 carts, battery saves |
 | Game Boy Color | Playable core: colour palettes, VRAM/WRAM banking, double speed, HDMA |
-| Game Boy Advance | Placeholder. The app recognises `.gba` files and says support is coming |
+| Game Boy Advance | New: ARM7TDMI CPU, all six video modes, sprites, windows, blending, DMA, timers, sound, SRAM/Flash/EEPROM saves. Runs without a BIOS; a BIOS dump from your own console is optional |
 
 Test results (open test ROMs, run with `tools/run_gb_tests.sh`):
 Blargg `cpu_instrs` (all 11), `instr_timing`, `mem_timing`, `mem_timing-2`, `halt_bug`,
 `interrupt_time` pass. `dmg-acid2` and `cgb-acid2` render correctly.
 Sound has not been accuracy-tested yet.
+
+GBA (jsmolka `gba-tests`, run with `tools/run_gba_tests.sh`): `arm`, `thumb`, `memory`,
+`bios`, `save/*` and `unsafe` pass, and DenSinH's `FuzzARM` finishes with no failures.
+`nes` (a CPU pipeline quirk used by the "Classic NES Series" carts) fails.
+`tools/gba-demo/` is a small original GBA program (built with stock clang) that
+exercises backgrounds, sprites, blending, windows, interrupts and both kinds of sound.
+
+Known GBA gaps: mosaic effect, the cartridge real-time clock (Pokemon Ruby/Sapphire/Emerald
+clock events), link cable, and cycle-exact timing (a few timing-sensitive games may glitch).
 
 ## Layout
 
@@ -23,9 +32,11 @@ Sound has not been accuracy-tested yet.
 core/                 Portable C++17 emulator core, no dependencies
   include/emu/core.h  The only API front ends use (Core interface + factory)
   src/gb/             Game Boy / Color: cpu, ppu, apu, cartridge, gameboy (bus, timer, DMA)
-  src/gba/            Game Boy Advance (stub for now)
+  src/gba/            Game Boy Advance: arm7 (CPU), gba (bus, timers, DMA), ppu, apu,
+                      backup (saves), hle_bios (BIOS calls emulated in C++)
   src/common/         System detection and core factory
 tools/headless/       Desktop runner for test ROMs (prints serial output, dumps a PPM)
+tools/gba-demo/       Original GBA test program, build with tools/gba-demo/build.sh
 android/              Kotlin app; builds the core through the NDK + CMake
 ```
 
@@ -58,7 +69,5 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
 
 1. Try it on real devices, fix bugs found with homebrew games.
 2. Save states, fast forward, settings screen (scaling, controls layout, colour palette).
-3. Game Boy Advance core: ARM7TDMI CPU (ARM + Thumb), memory map and DMA,
-   timers, tile and bitmap graphics modes, sound, and a high-level BIOS so a
-   BIOS dump is optional.
+3. GBA polish: mosaic, cartridge RTC, the remaining pipeline quirk, speed tuning on older phones.
 4. Optional: rewind, link cable, cheats, a desktop front end.

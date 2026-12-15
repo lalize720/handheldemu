@@ -105,6 +105,12 @@ JNIEXPORT void JNICALL Java_dev_handheldemu_NativeCore_nativeSetSaveRam(JNIEnv* 
     session(handle)->core->loadSaveRam(toVector(env, data));
 }
 
+// Optional user-supplied BIOS dump. Returns false if this system cannot use it.
+JNIEXPORT jboolean JNICALL Java_dev_handheldemu_NativeCore_nativeLoadBios(JNIEnv* env, jclass, jlong handle,
+                                                                          jbyteArray data) {
+    return session(handle)->core->loadBios(toVector(env, data)) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL Java_dev_handheldemu_NativeCore_nativeReset(JNIEnv*, jclass, jlong handle) {
     session(handle)->core->reset();
 }

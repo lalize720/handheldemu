@@ -69,16 +69,36 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             text = getString(R.string.open_rom)
             setOnClickListener { pickRom() }
         })
+        layout.addView(Button(this).apply {
+            text = if (biosFile().exists()) getString(R.string.remove_bios) else getString(R.string.add_bios)
+            setOnClickListener {
+                if (biosFile().exists()) {
+                    biosFile().delete()
+                    showStartScreen()
+                } else {
+                    pickFile(REQUEST_BIOS)
+                }
+            }
+        })
+        layout.addView(TextView(this).apply {
+            text = getString(R.string.bios_note)
+            textSize = 12f
+            setTextColor(Color.GRAY)
+            gravity = Gravity.CENTER
+            setPadding(0, 16, 0, 0)
+        })
         setContentView(layout)
     }
 
-    private fun pickRom() {
+    private fun pickRom() = pickFile(REQUEST_ROM)
+
+    private fun pickFile(request: Int) {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"  // .gb/.gbc/.gba have no standard MIME type
         }
         @Suppress("DEPRECATION")
-        startActivityForResult(intent, REQUEST_ROM)
+        startActivityForResult(intent, request)
     }
 
     @Deprecated("Deprecated in Java")
@@ -86,7 +106,24 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
-        if (requestCode == REQUEST_ROM && resultCode == RESULT_OK && uri != null) openRom(uri)
+        if (resultCode != RESULT_OK || uri == null) return
+        when (requestCode) {
+            REQUEST_ROM -> openRom(uri)
+            REQUEST_BIOS -> importBios(uri)
+        }
+    }
+
+    private fun biosFile() = File(filesDir, "gba_bios.bin")
+
+    private fun importBios(uri: Uri) {
+        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        if (bytes == null || bytes.size != 16 * 1024) {
+            Toast.makeText(this, getString(R.string.bios_bad), Toast.LENGTH_LONG).show()
+            return
+        }
+        biosFile().writeBytes(bytes)
+        Toast.makeText(this, getString(R.string.bios_ok), Toast.LENGTH_SHORT).show()
+        showStartScreen()
     }
 
     private fun openRom(uri: Uri) {
@@ -95,6 +132,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: throw IllegalArgumentException("Could not read the file")
             val newCore = NativeCore.open(bytes, name)
+            // A GBA BIOS dump is optional; without one the built-in replacement is used.
+            if (newCore.systemName.contains("Advance") && biosFile().exists()) newCore.loadBios(biosFile().readBytes())
             stopGame()
             core = newCore
             romName = name
@@ -248,5 +287,6 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     companion object {
         private const val REQUEST_ROM = 1
+        private const val REQUEST_BIOS = 2
     }
 }

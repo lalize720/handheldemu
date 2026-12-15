@@ -222,20 +222,12 @@ void Apu::tick(int cycles) {
         }
     }
 
+    if (!buffered_) return;
     sampleAcc_ += cycles * double(kSampleRate);
     while (sampleAcc_ >= kClock) {
         sampleAcc_ -= kClock;
         int left = 0, right = 0;
-        if (power_) {
-            uint8_t pan = regs_[0x15];
-            for (int n = 0; n < 4; ++n) {
-                int s = sample(n);
-                if (pan & (0x10 << n)) left += s;
-                if (pan & (0x01 << n)) right += s;
-            }
-            left *= ((regs_[0x14] >> 4) & 7) + 1;
-            right *= (regs_[0x14] & 7) + 1;
-        }
+        mix(left, right);
         // Simple high-pass filter to remove the DAC's DC offset.
         double outL = left - capL_, outR = right - capR_;
         capL_ = left - outL * 0.996;
@@ -245,6 +237,19 @@ void Apu::tick(int cycles) {
             buffer_.push_back(int16_t(std::clamp(outR * 32.0, -32768.0, 32767.0)));
         }
     }
+}
+
+void Apu::mix(int& left, int& right) const {
+    left = right = 0;
+    if (!power_) return;
+    uint8_t pan = regs_[0x15];
+    for (int n = 0; n < 4; ++n) {
+        int s = sample(n);
+        if (pan & (0x10 << n)) left += s;
+        if (pan & (0x01 << n)) right += s;
+    }
+    left *= ((regs_[0x14] >> 4) & 7) + 1;
+    right *= (regs_[0x14] & 7) + 1;
 }
 
 size_t Apu::drain(int16_t* out, size_t maxFrames) {
