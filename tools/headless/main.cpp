@@ -39,6 +39,14 @@ int main(int argc, char** argv) {
     }
     std::fprintf(stderr, "audio: %zu samples, rms %.0f\n", samples, samples ? std::sqrt(sumSq / samples) : 0.0);
     std::cout << core->serialOutput() << std::endl;
+    // Blargg's newer tests also write their result to cartridge RAM: signature DE B0 61 at
+    // 0xA001, status at 0xA000 (0 = passed, 0x80 = still running), text from 0xA004.
+    std::vector<uint8_t> ram = core->saveRam();
+    if (ram.size() > 4 && ram[1] == 0xDE && ram[2] == 0xB0 && ram[3] == 0x61) {
+        std::string text;
+        for (size_t i = 4; i < ram.size() && ram[i]; ++i) text += char(ram[i]);
+        std::cout << text << "\n[cart-ram status " << int(ram[0]) << "]" << std::endl;
+    }
 
     if (argc > 3) {
         std::ofstream out(argv[3], std::ios::binary);

@@ -5,7 +5,9 @@ namespace emu::gba {
 
 namespace {
 constexpr uint32_t kMagic = 0x53414748;  // "HGAS"
-constexpr uint32_t kVersion = 1;
+// Version 2 added APU hardware-quirk state; version 1 states still load.
+constexpr uint32_t kVersion = 2;
+constexpr uint32_t kOldestVersion = 1;
 }  // namespace
 
 void Arm7::serialize(StateIO& s) {
@@ -37,12 +39,18 @@ void Ppu::serialize(StateIO& s) {
     s.io(back_); s.io(front_);
 }
 
+void Apu::serializeQuirks(StateIO& s) {
+    psg_.serializeQuirks(s);
+    if (s.version() < 2) return;
+    s.io(accL_); s.io(accR_); s.io(accCycles_);
+}
+
 void Apu::serialize(StateIO& s) {
     psg_.serialize(s);
     s.io(fifo_); s.io(fifoRead_); s.io(fifoCount_); s.io(fifoSample_);
     s.io(seqCycles_); s.io(psgCycles_);
     s.io(sampleAcc_); s.io(capL_); s.io(capR_);
-    if (s.loading()) buffer_.clear();
+    if (s.loading()) { buffer_.clear(); accL_ = accR_ = 0; accCycles_ = 0; }
 }
 
 void Gba::serialize(StateIO& s) {
@@ -55,6 +63,7 @@ void Gba::serialize(StateIO& s) {
     s.io(biosLatch_); s.io(intrWaitActive_);
     s.io(lineCycles_); s.io(vcount_);
     s.io(timers_); s.io(dma_);
+    apu_.serializeQuirks(s);  // keep last: added in state version 2
     if (s.loading()) updateWaitStates();  // derived from WAITCNT in io_
 }
 
@@ -63,6 +72,7 @@ std::vector<uint8_t> Gba::saveState() {
     StateIO s;
     uint32_t magic = kMagic, version = kVersion, id = romId_;
     s.io(magic); s.io(version); s.io(id);
+    s.setVersion(kVersion);
     serialize(s);
     return std::move(s.data());
 }
@@ -72,13 +82,15 @@ bool Gba::loadState(const std::vector<uint8_t>& data) {
     StateIO s(data);
     uint32_t magic = 0, version = 0, id = 0;
     s.io(magic); s.io(version); s.io(id);
-    if (!s.ok() || magic != kMagic || version != kVersion || id != romId_) return false;
+    if (!s.ok() || magic != kMagic || version < kOldestVersion || version > kVersion || id != romId_) return false;
+    s.setVersion(version);
     std::vector<uint8_t> backup = saveState();
     serialize(s);
     if (!s.ok()) {  // truncated file: put the machine back as it was
         StateIO restore(backup);
-        uint32_t m, v, i;
+        uint32_t m = 0, v = 0, i = 0;
         restore.io(m); restore.io(v); restore.io(i);
+        restore.setVersion(v);
         serialize(restore);
         return false;
     }

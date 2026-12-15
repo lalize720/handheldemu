@@ -37,6 +37,8 @@ void Apu::reset() {
     seqCycles_ = psgCycles_ = 0;
     sampleAcc_ = 0;
     capL_ = capR_ = 0;
+    accL_ = accR_ = 0;
+    accCycles_ = 0;
     buffer_.clear();
 }
 
@@ -90,36 +92,48 @@ void Apu::tick(int cycles) {
         psg_.frameSequencerStep();
     }
 
+    int l, r;
+    mixNow(l, r);
+    accL_ += int64_t(l) * cycles;
+    accR_ += int64_t(r) * cycles;
+    accCycles_ += cycles;
     sampleAcc_ += cycles * double(kSampleRate);
-    if (sampleAcc_ < kClock) return;
-    const uint8_t* io = gba_.io();
-    uint16_t cnt = uint16_t(io[0x82] | io[0x83] << 8);
-    bool master = io[0x84] & 0x80;
     while (sampleAcc_ >= kClock) {
         sampleAcc_ -= kClock;
-        int left = 0, right = 0;
-        if (master) {
-            int pl, pr;
-            psg_.mix(pl, pr);
-            static const int psgShift[4] = {2, 1, 0, 0};
-            pl = (pl >> psgShift[cnt & 3]);
-            pr = (pr >> psgShift[cnt & 3]);
-            left += pl;
-            right += pr;
-            for (int f = 0; f < 2; ++f) {
-                int s = fifoSample_[f] * ((cnt & (4 << f)) ? 4 : 2);
-                if (cnt & (0x200 << (f * 4))) left += s;
-                if (cnt & (0x100 << (f * 4))) right += s;
-            }
-        }
+        double left = accCycles_ ? double(accL_) / accCycles_ : l;
+        double right = accCycles_ ? double(accR_) / accCycles_ : r;
+        accL_ = accR_ = 0;
+        accCycles_ = 0;
         double outL = left - capL_, outR = right - capR_;
         capL_ = left - outL * 0.998;
         capR_ = right - outR * 0.998;
+        // The hardware's 10-bit output (+-512 around SOUNDBIAS) maps onto the full 16-bit range.
         if (buffer_.size() < kMaxBuffered * 2) {
-            buffer_.push_back(int16_t(std::clamp(outL * 32.0, -32768.0, 32767.0)));
-            buffer_.push_back(int16_t(std::clamp(outR * 32.0, -32768.0, 32767.0)));
+            buffer_.push_back(int16_t(std::clamp(outL * 64.0, -32768.0, 32767.0)));
+            buffer_.push_back(int16_t(std::clamp(outR * 64.0, -32768.0, 32767.0)));
         }
     }
+}
+
+// Current output level: PSG and the two FIFOs mixed and clipped to the hardware's
+// 10-bit range, as the real mixer does.
+void Apu::mixNow(int& left, int& right) const {
+    left = right = 0;
+    const uint8_t* io = gba_.io();
+    if (!(io[0x84] & 0x80)) return;
+    uint16_t cnt = uint16_t(io[0x82] | io[0x83] << 8);
+    int pl, pr;
+    psg_.mix(pl, pr);
+    static const int psgShift[4] = {2, 1, 0, 0};
+    left = pl >> psgShift[cnt & 3];
+    right = pr >> psgShift[cnt & 3];
+    for (int f = 0; f < 2; ++f) {
+        int s = fifoSample_[f] * ((cnt & (4 << f)) ? 4 : 2);
+        if (cnt & (0x200 << (f * 4))) left += s;
+        if (cnt & (0x100 << (f * 4))) right += s;
+    }
+    left = std::clamp(left, -512, 511);
+    right = std::clamp(right, -512, 511);
 }
 
 size_t Apu::drain(int16_t* out, size_t maxFrames) {

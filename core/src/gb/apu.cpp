@@ -17,14 +17,18 @@ constexpr double kClock = 4194304.0;
 constexpr size_t kMaxBuffered = Apu::kSampleRate;  // one second of stereo frames
 }  // namespace
 
-void Apu::reset() {
+void Apu::reset(bool cgb) {
     ch_ = {};
+    quirks_ = {};
+    quirks_.cgb = cgb;
     regs_.fill(0);
     power_ = true;
     seqStep_ = 0;
     sampleAcc_ = 0;
     buffer_.clear();
     capL_ = capR_ = 0;
+    accL_ = accR_ = 0;
+    accCycles_ = 0;
     // Post-boot register values.
     write(0xFF26, 0xF1);
     write(0xFF10, 0x80); write(0xFF11, 0xBF); write(0xFF12, 0xF3); write(0xFF14, 0xBF);
@@ -36,9 +40,19 @@ void Apu::reset() {
     ch_[1].enabled = ch_[2].enabled = ch_[3].enabled = false;
 }
 
+// While the wave channel plays, wave RAM accesses go to the byte the channel is
+// reading. On the DMG that only works in the same moment the channel reads it;
+// at any other time reads return FF and writes are ignored.
+bool Apu::waveRamAccessible() const {
+    return quirks_.cgb || quirks_.waveSinceRead < 2;
+}
+
 uint8_t Apu::read(uint16_t addr) const {
     int i = addr - 0xFF10;
-    if (addr >= 0xFF30) return regs_[i];
+    if (addr >= 0xFF30) {
+        if (!ch_[2].enabled) return regs_[i];
+        return waveRamAccessible() ? regs_[0x20 + ch_[2].wavePos / 2] : 0xFF;
+    }
     if (addr == 0xFF26) {
         uint8_t v = power_ ? 0x80 : 0;
         for (int n = 0; n < 4; ++n) if (ch_[n].enabled) v |= uint8_t(1 << n);
@@ -49,27 +63,45 @@ uint8_t Apu::read(uint16_t addr) const {
 
 void Apu::write(uint16_t addr, uint8_t v) {
     int i = addr - 0xFF10;
-    if (addr >= 0xFF30) { regs_[i] = v; return; }
+    if (addr >= 0xFF30) {
+        if (!ch_[2].enabled) regs_[i] = v;
+        else if (waveRamAccessible()) regs_[0x20 + ch_[2].wavePos / 2] = v;
+        return;
+    }
     if (addr == 0xFF26) {
         bool on = v & 0x80;
         if (power_ && !on) {
+            // Powering off clears every sound register and all channel state. On the
+            // DMG the length counters survive (and stay writable while off).
+            std::array<int, 4> lengths{};
+            for (int n = 0; n < 4; ++n) lengths[n] = ch_[n].length;
             for (int r = 0; r < 0x16; ++r) regs_[r] = 0;
-            for (auto& c : ch_) { c.enabled = false; c.dacOn = false; }
+            ch_ = {};
+            if (!quirks_.cgb) for (int n = 0; n < 4; ++n) ch_[n].length = lengths[n];
+            quirks_.negateUsed = false;
+            quirks_.waveSample = 0;
         }
         if (!power_ && on) seqStep_ = 0;
         power_ = on;
         return;
     }
-    if (!power_) return;
     if (addr > 0xFF26) return;
+    int n = i / 5;  // channel number for FF10-FF23
+    if (!power_) {
+        // DMG only: length counters can be loaded while the APU is off.
+        if (!quirks_.cgb && addr < 0xFF24 && i % 5 == 1)
+            ch_[n].length = n == 2 ? 256 - v : 64 - (v & 0x3F);
+        return;
+    }
     regs_[i] = v;
 
-    int n = i / 5;  // channel number for FF10-FF23
     if (addr >= 0xFF24 || n > 3) return;
     Channel& c = ch_[n];
     switch (i % 5) {
         case 0:
             if (n == 0) {
+                // Clearing negate after a negated calculation disables the channel.
+                if (c.sweepNegate && !(v & 8) && quirks_.negateUsed) c.enabled = false;
                 c.sweepPeriod = (v >> 4) & 7;
                 c.sweepNegate = v & 8;
                 c.sweepShift = v & 7;
@@ -103,11 +135,19 @@ void Apu::write(uint16_t addr, uint8_t v) {
                 c.freq = (c.freq & 0x700) | v;
             }
             break;
-        case 4:
+        case 4: {
             if (n < 3) c.freq = (c.freq & 0xFF) | ((v & 7) << 8);
+            bool wasEnabled = c.lengthEnable;
             c.lengthEnable = v & 0x40;
-            if (v & 0x80) trigger(n);
+            // If the frame sequencer's next step won't clock length, enabling length
+            // clocks it once right away.
+            bool skips = (seqStep_ & 1) != 0;
+            if (skips && !wasEnabled && c.lengthEnable && c.length > 0) {
+                if (--c.length == 0 && !(v & 0x80)) c.enabled = false;
+            }
+            if (v & 0x80) trigger(n, skips);
             break;
+        }
     }
 }
 
@@ -115,18 +155,30 @@ int Apu::sweepCalc() {
     Channel& c = ch_[0];
     int delta = c.shadowFreq >> c.sweepShift;
     int nf = c.sweepNegate ? c.shadowFreq - delta : c.shadowFreq + delta;
+    if (c.sweepNegate) quirks_.negateUsed = true;
     if (nf > 2047) c.enabled = false;
     return nf;
 }
 
-void Apu::trigger(int n) {
+void Apu::trigger(int n, bool nextStepSkipsLength) {
     if (n < 0 || n > 3) return;
     Channel& c = ch_[n];
+    if (n == 2 && !quirks_.cgb && c.enabled && c.timer <= 2) {
+        // DMG bug: retriggering the wave channel just as it reads wave RAM
+        // overwrites the start of wave RAM with the bytes being read.
+        int pos = ((c.wavePos + 1) & 31) / 2;
+        if (pos < 4) regs_[0x20] = regs_[0x20 + pos];
+        else for (int k = 0; k < 4; ++k) regs_[0x20 + k] = regs_[0x20 + (pos & ~3) + k];
+    }
     c.enabled = c.dacOn;
-    if (c.length == 0) c.length = n == 2 ? 256 : 64;
+    if (c.length == 0) {
+        c.length = n == 2 ? 256 : 64;
+        if (c.lengthEnable && nextStepSkipsLength) --c.length;
+    }
     switch (n) {
         case 0: case 1: c.timer = (2048 - c.freq) * 4; break;
-        case 2: c.timer = (2048 - c.freq) * 2; c.wavePos = 0; break;
+        // The wave channel waits a few extra cycles, then starts reading at sample 1.
+        case 2: c.timer = (2048 - c.freq) * 2 + 6; c.wavePos = 0; break;
         case 3: c.timer = kNoiseDivisor[c.divisor] << c.clockShift; c.lfsr = 0x7FFF; break;
     }
     if (n != 2) {
@@ -137,6 +189,7 @@ void Apu::trigger(int n) {
         c.shadowFreq = c.freq;
         c.sweepTimer = c.sweepPeriod ? c.sweepPeriod : 8;
         c.sweepEnabled = c.sweepPeriod || c.sweepShift;
+        quirks_.negateUsed = false;
         if (c.sweepShift) sweepCalc();
     }
 }
@@ -183,12 +236,9 @@ int Apu::sample(int n) const {
     if (c.enabled) {
         switch (n) {
             case 0: case 1: digital = ((kDuty[c.duty] >> (7 - c.dutyPos)) & 1) ? c.volume : 0; break;
-            case 2: {
-                uint8_t byte = regs_[0x20 + c.wavePos / 2];
-                int s = (c.wavePos & 1) ? (byte & 0xF) : (byte >> 4);
-                digital = c.waveVolume ? s >> (c.waveVolume - 1) : 0;
+            case 2:
+                digital = c.waveVolume ? quirks_.waveSample >> (c.waveVolume - 1) : 0;
                 break;
-            }
             case 3: digital = (~c.lfsr & 1) ? c.volume : 0; break;
         }
     }
@@ -196,6 +246,7 @@ int Apu::sample(int n) const {
 }
 
 void Apu::tick(int cycles) {
+    if (quirks_.waveSinceRead < 1000) quirks_.waveSinceRead += cycles;
     if (power_) {
         for (int n = 0; n < 4; ++n) {
             Channel& c = ch_[n];
@@ -207,9 +258,15 @@ void Apu::tick(int cycles) {
                         c.dutyPos = (c.dutyPos + 1) & 7;
                         break;
                     case 2:
+                    {
+                        int ago = -c.timer;  // the read happened this many cycles before now
                         c.timer += (2048 - c.freq) * 2;
                         c.wavePos = (c.wavePos + 1) & 31;
+                        uint8_t byte = regs_[0x20 + c.wavePos / 2];
+                        quirks_.waveSample = uint8_t((c.wavePos & 1) ? (byte & 0xF) : (byte >> 4));
+                        if (c.enabled) quirks_.waveSinceRead = ago;
                         break;
+                    }
                     case 3: {
                         c.timer += kNoiseDivisor[c.divisor] << c.clockShift;
                         int bit = (c.lfsr ^ (c.lfsr >> 1)) & 1;
@@ -223,11 +280,18 @@ void Apu::tick(int cycles) {
     }
 
     if (!buffered_) return;
+    int l = 0, r = 0;
+    mix(l, r);
+    accL_ += int64_t(l) * cycles;
+    accR_ += int64_t(r) * cycles;
+    accCycles_ += cycles;
     sampleAcc_ += cycles * double(kSampleRate);
     while (sampleAcc_ >= kClock) {
         sampleAcc_ -= kClock;
-        int left = 0, right = 0;
-        mix(left, right);
+        double left = accCycles_ ? double(accL_) / accCycles_ : l;
+        double right = accCycles_ ? double(accR_) / accCycles_ : r;
+        accL_ = accR_ = 0;
+        accCycles_ = 0;
         // Simple high-pass filter to remove the DAC's DC offset.
         double outL = left - capL_, outR = right - capR_;
         capL_ = left - outL * 0.996;

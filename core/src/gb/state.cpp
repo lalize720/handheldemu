@@ -5,7 +5,9 @@ namespace emu::gb {
 
 namespace {
 constexpr uint32_t kMagic = 0x53424748;  // "HGBS"
-constexpr uint32_t kVersion = 1;
+// Version 2 added APU hardware-quirk state; version 1 states still load.
+constexpr uint32_t kVersion = 2;
+constexpr uint32_t kOldestVersion = 1;
 }  // namespace
 
 void Cartridge::serialize(StateIO& s) {
@@ -45,7 +47,13 @@ void Apu::serialize(StateIO& s) {
     s.io(seqStep_);
     s.io(sampleAcc_);
     s.io(capL_); s.io(capR_);
-    if (s.loading()) buffer_.clear();
+    if (s.loading()) { buffer_.clear(); accL_ = accR_ = 0; accCycles_ = 0; }
+}
+
+void Apu::serializeQuirks(StateIO& s) {
+    if (s.version() < 2) return;
+    s.io(quirks_);
+    s.io(accL_); s.io(accR_); s.io(accCycles_);
 }
 
 void GameBoy::serialize(StateIO& s) {
@@ -65,6 +73,7 @@ void GameBoy::serialize(StateIO& s) {
     s.io(dmaActive_); s.io(dmaSource_); s.io(dmaIndex_); s.io(dmaDelay_);
     s.io(hdmaSrc_); s.io(hdmaDst_); s.io(hdmaRemaining_); s.io(hdmaActive_);
     s.io(hdmaRegs_); s.io(rp_); s.io(undoc_);
+    apu_.serializeQuirks(s);  // keep last: added in state version 2
 }
 
 std::vector<uint8_t> GameBoy::saveState() {
@@ -72,6 +81,7 @@ std::vector<uint8_t> GameBoy::saveState() {
     StateIO s;
     uint32_t magic = kMagic, version = kVersion, id = romId_;
     s.io(magic); s.io(version); s.io(id);
+    s.setVersion(kVersion);
     serialize(s);
     return std::move(s.data());
 }
@@ -81,14 +91,16 @@ bool GameBoy::loadState(const std::vector<uint8_t>& data) {
     StateIO s(data);
     uint32_t magic = 0, version = 0, id = 0;
     s.io(magic); s.io(version); s.io(id);
-    if (!s.ok() || magic != kMagic || version != kVersion || id != romId_) return false;
+    if (!s.ok() || magic != kMagic || version < kOldestVersion || version > kVersion || id != romId_) return false;
+    s.setVersion(version);
     // Load into a scratch copy first so a truncated file can't leave a half-restored machine.
     std::vector<uint8_t> backup = saveState();
     serialize(s);
     if (!s.ok()) {
         StateIO restore(backup);
-        uint32_t m, v, i;
+        uint32_t m = 0, v = 0, i = 0;
         restore.io(m); restore.io(v); restore.io(i);
+        restore.setVersion(v);
         serialize(restore);
         return false;
     }

@@ -165,6 +165,7 @@ private:
 // ---------------------------------------------------------------- APU
 class Apu {
 public:
+    void serializeQuirks(StateIO& s);
     void serialize(StateIO& s);
     explicit Apu(Gba& gba) : gba_(gba) {}
     void reset();
@@ -185,6 +186,10 @@ private:
     int psgCycles_ = 0;
     double sampleAcc_ = 0;
     double capL_ = 0, capR_ = 0;
+    // Output averaged over each 48 kHz sample period.
+    int64_t accL_ = 0, accR_ = 0;
+    int accCycles_ = 0;
+    void mixNow(int& left, int& right) const;
     std::vector<int16_t> buffer_;
     static uint32_t psgAddr(uint32_t off);
 };

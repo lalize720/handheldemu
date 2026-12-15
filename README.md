@@ -15,7 +15,11 @@ No games or BIOS files are included. Players load their own ROM files.
 Test results (open test ROMs, run with `tools/run_gb_tests.sh`):
 Blargg `cpu_instrs` (all 11), `instr_timing`, `mem_timing`, `mem_timing-2`, `halt_bug`,
 `interrupt_time` pass. `dmg-acid2` and `cgb-acid2` render correctly.
-Sound has not been accuracy-tested yet.
+Sound: all 12 Blargg `dmg_sound` and all 12 `cgb_sound` tests pass (`tools/run_sound_tests.sh`),
+covering length counters, sweep, triggering, power-off behaviour and the wave channel's
+DMG-only quirks. Output is averaged over each 48 kHz sample instead of point-sampled, so
+very high tones don't alias into audible noise; `build/emu_apu_test` checks this.
+The GBA mixer clips to the hardware's 10-bit range like the real one.
 
 Save states are checked by `build/emu_state_test <roms...>`: it saves mid-game, restores
 into a fresh core and verifies that video and audio continue identically.
@@ -85,6 +89,6 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
 ## Roadmap
 
 1. Try it on real devices, fix bugs found with homebrew games.
-2. Sound accuracy check on real games.
+2. Link cable (two games on one phone first).
 3. GBA polish: mosaic, the remaining pipeline quirk, speed tuning on older phones.
 4. Optional: rewind, link cable, cheats, a desktop front end.
