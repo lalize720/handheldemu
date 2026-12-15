@@ -12,3 +12,7 @@ android/local.properties
 *.gba
 *.bin
 *.sav
+# Release signing: keep the keystore and its passwords out of the repository.
+android/keystore.properties
+*.jks
+*.keystore

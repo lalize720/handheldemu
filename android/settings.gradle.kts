@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "HandheldEmu"
+rootProject.name = "MnemoEmu"
 include(":app")

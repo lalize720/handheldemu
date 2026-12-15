@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App icon artwork (original): a handheld with a "play" mark on its screen.
+     Drawn inside the 66dp safe zone of the 108dp adaptive-icon canvas. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- shadow -->
+    <path android:fillColor="#33000000"
+        android:pathData="M44,30h22a6,6 0,0 1,6 6v40a6,6 0,0 1,-6 6h-22a6,6 0,0 1,-6 -6v-40a6,6 0,0 1,6 -6z" />
+    <!-- body -->
+    <path android:fillColor="#F1F5F9"
+        android:pathData="M43,28h22a6,6 0,0 1,6 6v40a6,6 0,0 1,-6 6h-22a6,6 0,0 1,-6 -6v-40a6,6 0,0 1,6 -6z" />
+    <!-- screen -->
+    <path android:fillColor="#1E293B"
+        android:pathData="M43,32h22a2,2 0,0 1,2 2v19a2,2 0,0 1,-2 2h-22a2,2 0,0 1,-2 -2v-19a2,2 0,0 1,2 -2z" />
+    <path android:fillColor="#5EEAD4" android:pathData="M50.5,37.5L50.5,49.5L60,43.5Z" />
+    <!-- d-pad -->
+    <path android:fillColor="#334155" android:pathData="M45,60h4v12h-4zM41,64h12v4h-12z" />
+    <!-- buttons -->
+    <path android:fillColor="#F43F5E"
+        android:pathData="M64.5,63m-3.2,0a3.2,3.2 0,1 1,6.4 0a3.2,3.2 0,1 1,-6.4 0M58.5,68.5m-3.2,0a3.2,3.2 0,1 1,6.4 0a3.2,3.2 0,1 1,-6.4 0" />
+    <!-- select / start -->
+    <path android:fillColor="#94A3B8" android:pathData="M48,75h5v2h-5zM55,75h5v2h-5z" />
+</vector>

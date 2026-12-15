@@ -52,6 +52,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android 13+ delivers Back through this callback (Android 16 no longer calls onBackPressed).
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
+                if (!goBack()) finish()
+            }
+        }
         showStartScreen()
     }
 
@@ -899,13 +905,18 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (core != null) {
-            stopGame()
-            showStartScreen()
-        } else {
+        if (!goBack()) {
             @Suppress("DEPRECATION")
             super.onBackPressed()
         }
+    }
+
+    /** Back from a game returns to the library. False when there is nothing to go back from. */
+    private fun goBack(): Boolean {
+        if (core == null) return false
+        stopGame()
+        showStartScreen()
+        return true
     }
 
     // ------------------------------------------------------------ menu and control settings
