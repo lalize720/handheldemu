@@ -13,6 +13,9 @@ class NativeCore private constructor(private var handle: Long) : AutoCloseable {
     fun drainAudio(out: ShortArray): Int = nativeDrainAudio(handle, out)
     fun reset() = nativeReset(handle)
 
+    /** Uses a BIOS dump the player supplied. Returns false if it doesn't fit this system. */
+    fun loadBios(data: ByteArray): Boolean = nativeLoadBios(handle, data)
+
     var saveRam: ByteArray
         get() = nativeGetSaveRam(handle)
         set(value) = nativeSetSaveRam(handle, value)
@@ -61,5 +64,6 @@ class NativeCore private constructor(private var handle: Long) : AutoCloseable {
         @JvmStatic private external fun nativeGetSaveRam(handle: Long): ByteArray
         @JvmStatic private external fun nativeSetSaveRam(handle: Long, data: ByteArray)
         @JvmStatic private external fun nativeReset(handle: Long)
+        @JvmStatic private external fun nativeLoadBios(handle: Long, data: ByteArray): Boolean
     }
 }

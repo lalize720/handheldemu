@@ -1,6 +1,7 @@
 // Headless runner for test ROMs: runs N frames, prints serial output and
 // optionally writes the last frame as a PPM image.
 //   emu_headless <rom> [frames] [out.ppm]
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
@@ -24,7 +25,19 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::fprintf(stderr, "system: %s\n", emu::systemName(core->system()));
-    for (int i = 0; i < frames; ++i) core->runFrame();
+    // Drain audio every frame and report its level, so sound can be checked headless.
+    std::vector<int16_t> audio(8192);
+    double sumSq = 0;
+    size_t samples = 0;
+    for (int i = 0; i < frames; ++i) {
+        core->runFrame();
+        size_t n;
+        while ((n = core->drainAudio(audio.data(), audio.size() / 2)) > 0) {
+            for (size_t k = 0; k < n * 2; ++k) sumSq += double(audio[k]) * audio[k];
+            samples += n * 2;
+        }
+    }
+    std::fprintf(stderr, "audio: %zu samples, rms %.0f\n", samples, samples ? std::sqrt(sumSq / samples) : 0.0);
     std::cout << core->serialOutput() << std::endl;
 
     if (argc > 3) {
