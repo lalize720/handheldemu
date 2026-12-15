@@ -5,3 +5,7 @@ project(emulator CXX)
 add_subdirectory(core)
 add_executable(emu_headless tools/headless/main.cpp)
 target_link_libraries(emu_headless PRIVATE emucore)
+
+# Unit test for the GBA cartridge clock: ./build/emu_rtc_test
+add_executable(emu_rtc_test tools/tests/rtc_test.cpp)
+target_link_libraries(emu_rtc_test PRIVATE emucore)

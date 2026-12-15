@@ -17,6 +17,7 @@ add_library(emucore STATIC
     src/gba/gba.cpp
     src/gba/hle_bios.cpp
     src/gba/ppu.cpp
+    src/gba/rtc.cpp
 )
 target_include_directories(emucore PUBLIC include)
 if(NOT MSVC)

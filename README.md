@@ -23,8 +23,10 @@ GBA (jsmolka `gba-tests`, run with `tools/run_gba_tests.sh`): `arm`, `thumb`, `m
 `tools/gba-demo/` is a small original GBA program (built with stock clang) that
 exercises backgrounds, sprites, blending, windows, interrupts and both kinds of sound.
 
-Known GBA gaps: mosaic effect, the cartridge real-time clock (Pokemon Ruby/Sapphire/Emerald
-clock events), link cable, and cycle-exact timing (a few timing-sensitive games may glitch).
+The cartridge real-time clock (Pokemon Ruby/Sapphire/Emerald, detected from the ROM) uses
+the phone's local time; `build/emu_rtc_test` checks it.
+
+Known GBA gaps: mosaic effect, link cable, and cycle-exact timing (a few timing-sensitive games may glitch).
 
 ## Layout
 
@@ -69,5 +71,5 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
 
 1. Try it on real devices, fix bugs found with homebrew games.
 2. Save states, fast forward, settings screen (scaling, controls layout, colour palette).
-3. GBA polish: mosaic, cartridge RTC, the remaining pipeline quirk, speed tuning on older phones.
+3. GBA polish: mosaic, the remaining pipeline quirk, speed tuning on older phones.
 4. Optional: rewind, link cable, cheats, a desktop front end.

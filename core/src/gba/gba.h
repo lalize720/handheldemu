@@ -95,6 +95,36 @@ private:
     int eepromReadPos_ = 0;  // 0 = idle, otherwise bits left (68 incl. 4 dummy)
 };
 
+// ---------------------------------------------------------------- Cartridge clock
+// Seiko S-3511 real-time clock wired to the cartridge's GPIO port at
+// 0x080000C4-0x080000C9 (Pokemon Ruby/Sapphire/Emerald and a few others).
+class Rtc {
+public:
+    void detect(const std::vector<uint8_t>& rom);
+    bool present() const { return present_; }
+    // GPIO registers, offsets 0xC4 (data), 0xC6 (direction), 0xC8 (control).
+    bool handles(uint32_t romOffset) const { return present_ && romOffset >= 0xC4 && romOffset < 0xCA; }
+    bool readable() const { return readable_; }
+    uint16_t read(uint32_t romOffset) const;
+    void write(uint32_t romOffset, uint16_t v);
+
+private:
+    bool present_ = false, readable_ = false;
+    uint8_t pins_ = 0, direction_ = 0;
+    int transferStep_ = 0;
+    uint32_t bits_ = 0;
+    int bitsRead_ = 0, bytesRemaining_ = 0;
+    bool commandActive_ = false;
+    uint8_t command_ = 0;
+    uint8_t control_ = 0x40;  // 24-hour mode
+    uint8_t time_[7] = {};   // year, month, day, weekday, hour, minute, second (BCD)
+
+    void writePins(uint8_t v);
+    void processByte();
+    int outputBit() const;
+    void latchTime();
+};
+
 // ---------------------------------------------------------------- PPU
 class Ppu {
 public:
@@ -206,6 +236,7 @@ private:
     Ppu ppu_;
     Apu apu_;
     Backup backup_;
+    Rtc rtc_;
     bool loaded_ = false, realBios_ = false;
     std::vector<uint8_t> rom_;
     std::array<uint8_t, 0x4000> bios_{};
