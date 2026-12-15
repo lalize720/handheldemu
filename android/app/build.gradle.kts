@@ -1,18 +1,39 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
+// Release signing comes from android/keystore.properties, which is never committed
+// (see docs/RELEASE.md), or from environment variables of the same names in CI:
+//   storeFile=/path/to/release.jks  storePassword=...  keyAlias=...  keyPassword=...
+val signing = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+    for (k in listOf("storeFile", "storePassword", "keyAlias", "keyPassword")) {
+        System.getenv("HANDHELDEMU_" + k.uppercase())?.let { setProperty(k, it) }
+    }
+}
+val hasSigning = signing.getProperty("storeFile") != null
+
+fun prop(name: String) = providers.gradleProperty(name).get()
+
+// Output files are named like MnemoEmu-0.1.0-release.apk.
+base.archivesName = prop("appName").replace(" ", "") + "-" + prop("versionName")
+
 android {
+    // The Kotlin package stays dev.handheldemu; the published id comes from appId.
     namespace = "dev.handheldemu"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.handheldemu"
+        applicationId = prop("appId")
         minSdk = 24
-        targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        targetSdk = 36  // Google Play requires API 36 for new apps and updates since August 2026
+        versionCode = prop("versionCode").toInt()
+        versionName = prop("versionName")
+        resValue("string", "app_name", prop("appName"))
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
@@ -24,10 +45,24 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasSigning) {
+            create("release") {
+                storeFile = file(signing.getProperty("storeFile"))
+                storePassword = signing.getProperty("storePassword")
+                keyAlias = signing.getProperty("keyAlias")
+                keyPassword = signing.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (hasSigning) signingConfig = signingConfigs.getByName("release")
+            ndk { debugSymbolLevel = "SYMBOL_TABLE" }  // readable native crash reports in Play Console
         }
         debug {
             // Emulation is too slow without optimisation, even when debugging.
@@ -48,5 +83,9 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
+    }
+
+    buildFeatures {
+        resValues = true
     }
 }

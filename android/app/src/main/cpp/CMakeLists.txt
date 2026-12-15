@@ -6,3 +6,7 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../../core ${CMAKE_BINARY_
 
 add_library(handheldemu SHARED jni_bridge.cpp)
 target_link_libraries(handheldemu PRIVATE emucore log)
+
+# Android 15+ devices may use 16 KB memory pages; Google Play requires native
+# libraries aligned for them.
+target_link_options(handheldemu PRIVATE "-Wl,-z,max-page-size=16384")

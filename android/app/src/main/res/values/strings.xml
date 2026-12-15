@@ -1,5 +1,4 @@
 <resources>
-    <string name="app_name">HandheldEmu</string>
     <string name="open_rom">Open ROM</string>
     <string name="intro">Load your own Game Boy, Game Boy Color or Game Boy Advance ROM (.gb, .gbc, .gba). No games or BIOS files are included.</string>
     <string name="add_bios">Add GBA BIOS (optional)</string>

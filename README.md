@@ -1,4 +1,4 @@
-# HandheldEmu (working name)
+# Mnemo Emu
 
 A Game Boy, Game Boy Color and Game Boy Advance emulator, Android first.
 
@@ -127,6 +127,13 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
   Off while games are linked.
 - Cheats: MENU, then Cheats. Add a cheat with a name and its code lines, tick it to turn it
   on. Saved per game. Off during a Wi-Fi link (both phones must run identical games).
+
+## Releasing
+
+App name, package id and version live in `android/gradle.properties`. Signing, building
+the Play Store bundle or a shareable APK, and the store checklist are in
+[docs/RELEASE.md](docs/RELEASE.md); draft store text in `docs/store/listing.md`, store
+graphics in `docs/store/`, and a privacy policy draft in `docs/PRIVACY.md`.
 
 ## Roadmap
 
