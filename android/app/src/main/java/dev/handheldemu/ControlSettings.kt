@@ -49,6 +49,11 @@ class ControlSettings(context: Context) {
         get() = prefs.getBoolean("quickSaveButtons", false)
         set(value) = prefs.edit().putBoolean("quickSaveButtons", value).apply()
 
+    /** A short buzz when an on-screen button is pressed (works even if system touch feedback is off). */
+    var vibrate: Boolean
+        get() = prefs.getBoolean("vibrate", true)
+        set(value) = prefs.edit().putBoolean("vibrate", value).apply()
+
     /** How many seconds rewind can go back; 0 turns rewind off. */
     var rewindSeconds: Int
         get() = prefs.getInt("rewindSeconds", 10)

@@ -232,7 +232,7 @@ class GamepadView(context: Context, private val settings: ControlSettings) : Vie
         }
         if (mask != touchButtons) {
             val pressed = mask and touchButtons.inv()
-            if (pressed != 0) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            if (pressed != 0 && settings.vibrate) buzz()
             val gameBits = mask and GAME_BUTTONS
             if (gameBits != touchButtons and GAME_BUTTONS) onButtonsChanged(gameBits)
             if ((mask xor touchButtons) and ACTION_REWIND != 0) onRewind(mask and ACTION_REWIND != 0)
@@ -243,6 +243,25 @@ class GamepadView(context: Context, private val settings: ControlSettings) : Vie
             invalidate()
         }
         return true
+    }
+
+    @Suppress("DEPRECATION")
+    private val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+
+    /** A very short tick, like a real button. */
+    private fun buzz() {
+        val v = vibrator
+        if (v == null || !v.hasVibrator()) {
+            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            return
+        }
+        when {
+            android.os.Build.VERSION.SDK_INT >= 29 ->
+                v.vibrate(android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_TICK))
+            android.os.Build.VERSION.SDK_INT >= 26 ->
+                v.vibrate(android.os.VibrationEffect.createOneShot(12, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+            else -> @Suppress("DEPRECATION") v.vibrate(12)
+        }
     }
 
     private fun hit(x: Float, y: Float): Int {
