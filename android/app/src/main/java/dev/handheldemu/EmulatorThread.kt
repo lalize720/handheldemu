@@ -32,12 +32,13 @@ class EmulatorThread(
     @Volatile var fastForward = false
 
     // Save-state requests are carried out between frames on this thread.
-    @Volatile private var pendingSave: File? = null
-    @Volatile private var pendingLoad: File? = null
+    @Volatile private var pendingSave: Pair<File, String>? = null
+    @Volatile private var pendingLoad: Pair<File, String>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    fun requestSaveState(file: File) { pendingSave = file }
-    fun requestLoadState(file: File) { pendingLoad = file }
+    /** [label] names the slot in the confirmation message, e.g. "slot 2". */
+    fun requestSaveState(file: File, label: String) { pendingSave = file to label }
+    fun requestLoadState(file: File, label: String) { pendingLoad = file to label }
 
     private val pixels = IntArray(core.width * core.height)
     private val bitmap = Bitmap.createBitmap(core.width, core.height, Bitmap.Config.ARGB_8888)
@@ -90,23 +91,23 @@ class EmulatorThread(
     }
 
     private fun handleStateRequests() {
-        pendingSave?.let { file ->
+        pendingSave?.let { (file, label) ->
             pendingSave = null
             val message = try {
                 file.parentFile?.mkdirs()
                 file.writeBytes(core.saveState())
-                "State saved"
+                "Saved to $label"
             } catch (e: Exception) {
                 "Could not save state: ${e.message}"
             }
             mainHandler.post { onMessage(message) }
         }
-        pendingLoad?.let { file ->
+        pendingLoad?.let { (file, label) ->
             pendingLoad = null
             val message = when {
-                !file.exists() -> "No saved state yet"
-                core.loadState(file.readBytes()) -> "State loaded"
-                else -> "That state is from another game or version"
+                !file.exists() -> "Nothing saved in $label yet"
+                core.loadState(file.readBytes()) -> "Loaded $label"
+                else -> "The state in $label is from another game or version"
             }
             mainHandler.post { onMessage(message) }
         }

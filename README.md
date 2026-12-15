@@ -69,12 +69,13 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
 - Game screen with on-screen d-pad, A, B, Start, Select (L/R for GBA).
 - Physical controllers and keyboards work (arrows, Z/X, Enter, Backspace, A/S).
 - Battery saves are written to app storage when the game is paused or closed.
-- Save states: SAVE / LOAD buttons (one slot per game), or F2 / F4 on a keyboard.
+- Save states: SAVE / LOAD open a list of 5 slots per game with the time each was saved.
+  On a keyboard, F2 / F4 quick-save and quick-load the current slot and 1-5 pick the slot.
 - Fast-forward: the FF button toggles 4x speed; hold R2 on a controller or Space on a keyboard.
 
 ## Roadmap
 
 1. Try it on real devices, fix bugs found with homebrew games.
-2. More save-state slots, settings screen (scaling, controls layout, colour palette).
+2. Settings screen (scaling, controls layout, colour palette).
 3. GBA polish: mosaic, the remaining pipeline quirk, speed tuning on older phones.
 4. Optional: rewind, link cable, cheats, a desktop front end.
