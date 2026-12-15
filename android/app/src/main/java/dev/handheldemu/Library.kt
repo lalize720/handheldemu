@@ -16,6 +16,7 @@ data class Game(
     val system: String,      // "GB", "GBC" or "GBA"
     val size: Long,
     var lastPlayed: Long = 0,
+    var favourite: Boolean = false,
 )
 
 /**
@@ -68,8 +69,8 @@ class Library(private val context: Context) {
     fun addFile(uri: Uri, fileName: String, header: ByteArray, size: Long): Game {
         takePermission(uri)
         val old = games[uri.toString()]
-        val game = makeGame(uri.toString(), fileName, header, size)?.also { it.lastPlayed = old?.lastPlayed ?: 0 }
-            ?: Game(uri.toString(), fileName, fileName.substringBeforeLast('.'), "?", size, old?.lastPlayed ?: 0)
+        val game = makeGame(uri.toString(), fileName, header, size)?.also { it.lastPlayed = old?.lastPlayed ?: 0; it.favourite = old?.favourite ?: false }
+            ?: Game(uri.toString(), fileName, fileName.substringBeforeLast('.'), "?", size, old?.lastPlayed ?: 0, old?.favourite ?: false)
         games[game.uri] = game
         save()
         return game
@@ -78,6 +79,12 @@ class Library(private val context: Context) {
     @Synchronized
     fun markPlayed(uri: String) {
         games[uri]?.lastPlayed = System.currentTimeMillis()
+        save()
+    }
+
+    @Synchronized
+    fun setFavourite(uri: String, on: Boolean) {
+        games[uri]?.favourite = on
         save()
     }
 
@@ -136,6 +143,7 @@ class Library(private val context: Context) {
             for ((key, g) in updated) {
                 if (folders.none { key.startsWith(folderDocPrefix(it)) }) continue  // folder removed mid-scan
                 g.lastPlayed = games[key]?.lastPlayed ?: 0
+                g.favourite = games[key]?.favourite ?: false
                 games[key] = g
             }
             // Drop folder games that are gone; keep single files opened with the picker.
@@ -174,7 +182,7 @@ class Library(private val context: Context) {
                 for (i in 0 until a.length()) {
                     val g = a.getJSONObject(i)
                     val game = Game(g.getString("uri"), g.getString("file"), g.getString("title"),
-                        g.getString("system"), g.optLong("size"), g.optLong("played"))
+                        g.getString("system"), g.optLong("size"), g.optLong("played"), g.optBoolean("fav"))
                     games[game.uri] = game
                 }
             }
@@ -187,7 +195,7 @@ class Library(private val context: Context) {
         val a = JSONArray()
         for (g in games.values) a.put(JSONObject().apply {
             put("uri", g.uri); put("file", g.fileName); put("title", g.title)
-            put("system", g.system); put("size", g.size); put("played", g.lastPlayed)
+            put("system", g.system); put("size", g.size); put("played", g.lastPlayed); put("fav", g.favourite)
         })
         val o = JSONObject().put("folders", JSONArray(folders)).put("games", a)
         val tmp = File(file.path + ".tmp")

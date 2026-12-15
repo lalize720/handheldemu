@@ -15,7 +15,7 @@ import kotlin.math.min
 
 /**
  * On-screen controls drawn over the game: d-pad, A/B, Start/Select, L/R (GBA)
- * and the REW / SAVE / LOAD / FF / MENU actions. Supports several fingers at once.
+ * and the REW / FF / MENU actions (plus SAVE / LOAD when quick-save buttons are on). Supports several fingers at once.
  *
  * In edit mode the player drags controls to move them and pinches (or uses the
  * Smaller/Bigger buttons) to resize the selected one. Layouts are stored
@@ -63,10 +63,18 @@ class GamepadView(context: Context, private val settings: ControlSettings) : Vie
     private var touchButtons = 0
     private var selected: Control? = null
 
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    // Colours from the app icon: lavender d-pad and small buttons, gold A/B. Opacity is the player's setting.
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)          // d-pad
     private val pressedFill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val goldFill = Paint(Paint.ANTI_ALIAS_FLAG)      // A / B
+    private val goldPressed = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val pillFill = Paint(Paint.ANTI_ALIAS_FLAG)      // Start, Select, L, R, REW, FF, MENU...
+    private val pillPressed = Paint(Paint.ANTI_ALIAS_FLAG)
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xDD000000.toInt()
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+    }
+    private val pillLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         isFakeBoldText = true
     }
@@ -81,14 +89,28 @@ class GamepadView(context: Context, private val settings: ControlSettings) : Vie
 
     fun applyOpacity() {
         val a = settings.opacityPercent * 255 / 100
-        fill.color = (a shl 24) or 0xFFFFFF
-        pressedFill.color = ((minOf(255, a + 90)) shl 24) or 0xFFFFFF
+        val lit = minOf(255, a + 90)
+        fun argb(alpha: Int, rgb: Int) = (alpha shl 24) or (rgb and 0xFFFFFF)
+        fill.color = argb(a, Ui.LAVENDER)
+        pressedFill.color = argb(lit, 0xFFFFFF)
+        goldFill.color = argb(a, Ui.GOLD)
+        goldPressed.color = argb(lit, 0xFFE58A)
+        pillFill.color = argb(a * 2 / 3, Ui.LAVENDER)
+        pillPressed.color = argb(lit, Ui.LAVENDER)
+        label.color = argb(minOf(255, a + 140), 0x3A2C00)
+        pillLabel.color = argb(minOf(255, a + 150), Ui.NAVY)
         invalidate()
     }
 
     private val orientationKey get() = if (height > width) "portrait" else "landscape"
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = layoutControls()
+
+    /** Rebuilds the controls, e.g. after the quick-save buttons are turned on or off. */
+    fun relayout() {
+        layoutControls()
+        invalidate()
+    }
 
     /** Builds the controls with their default places, then applies saved placements. */
     private fun layoutControls() {
@@ -112,11 +134,17 @@ class GamepadView(context: Context, private val settings: ControlSettings) : Vie
         add("start", NativeCore.START, "START", Shape.PILL, 1.6f, 0.55f, w / 2 + unit * 1.0f, sy)
         val ay = if (portrait) h * 0.58f else unit * 0.7f
         val step = unit * 1.5f
-        add("rewind", ACTION_REWIND, "REW", Shape.PILL, 1.3f, 0.5f, w / 2 - step * 2f, ay)
-        add("save", ACTION_SAVE, "SAVE", Shape.PILL, 1.3f, 0.5f, w / 2 - step * 1f, ay)
-        add("load", ACTION_LOAD, "LOAD", Shape.PILL, 1.3f, 0.5f, w / 2, ay)
-        add("ff", ACTION_FAST_FORWARD, "FF", Shape.PILL, 1.3f, 0.5f, w / 2 + step * 1f, ay)
-        add("menu", ACTION_MENU, "MENU", Shape.PILL, 1.3f, 0.5f, w / 2 + step * 2f, ay)
+        if (settings.quickSaveButtons) {
+            add("rewind", ACTION_REWIND, "REW", Shape.PILL, 1.3f, 0.5f, w / 2 - step * 2f, ay)
+            add("save", ACTION_SAVE, "SAVE", Shape.PILL, 1.3f, 0.5f, w / 2 - step * 1f, ay)
+            add("load", ACTION_LOAD, "LOAD", Shape.PILL, 1.3f, 0.5f, w / 2, ay)
+            add("ff", ACTION_FAST_FORWARD, "FF", Shape.PILL, 1.3f, 0.5f, w / 2 + step * 1f, ay)
+            add("menu", ACTION_MENU, "MENU", Shape.PILL, 1.3f, 0.5f, w / 2 + step * 2f, ay)
+        } else {
+            add("rewind", ACTION_REWIND, "⟲ REW", Shape.PILL, 1.6f, 0.55f, w / 2 - step * 1.15f, ay)
+            add("ff", ACTION_FAST_FORWARD, "FF 4×", Shape.PILL, 1.6f, 0.55f, w / 2, ay)
+            add("menu", ACTION_MENU, "☰ MENU", Shape.PILL, 1.6f, 0.55f, w / 2 + step * 1.15f, ay)
+        }
         if (showShoulders) {
             val ly = if (portrait) baseY - unit * 2.8f else unit * 0.8f
             add("l", NativeCore.L, "L", Shape.PILL, 2.2f, 0.55f, unit * 0.4f + unit * 1.1f, ly)
@@ -173,11 +201,13 @@ class GamepadView(context: Context, private val settings: ControlSettings) : Vie
                 }
                 else -> {
                     val lit = touchButtons and c.mask != 0 || (c.mask == ACTION_FAST_FORWARD && fastForwardOn)
-                    val p = if (lit) pressedFill else fill
-                    if (c.shape == Shape.ROUND) canvas.drawOval(r, p)
+                    val round = c.shape == Shape.ROUND
+                    val p = if (round) (if (lit) goldPressed else goldFill) else (if (lit) pillPressed else pillFill)
+                    if (round) canvas.drawOval(r, p)
                     else canvas.drawRoundRect(r, r.height() / 2, r.height() / 2, p)
-                    label.textSize = unit * 0.45f * min(c.scale, 1.6f)
-                    canvas.drawText(c.text, r.centerX(), r.centerY() - (label.ascent() + label.descent()) / 2, label)
+                    val l = if (round) label else pillLabel
+                    l.textSize = unit * (if (round) 0.55f else 0.36f) * min(c.scale, 1.6f)
+                    canvas.drawText(c.text, r.centerX(), r.centerY() - (l.ascent() + l.descent()) / 2, l)
                 }
             }
             if (editMode) {

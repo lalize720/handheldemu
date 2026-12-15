@@ -99,24 +99,30 @@ with the SDK installed: `cd android && ./gradlew assembleDebug`.
 
 ## Android app
 
-- Game library start screen: pick a games folder once and every .gb/.gbc/.gba file in it (and its
-  subfolders) is listed with a GB/GBC/GBA badge, recently played first, with search. New files show
-  up automatically. Long-press a game to remove it from the list or delete its save data.
-  "Open one file" still opens a single ROM from anywhere (it is added to the list too).
+- Look: navy, purple and gold, matching the memory spiral icon.
+- Game library start screen: pick a games folder once (Add games) and every .gb/.gbc/.gba file in it
+  (and its subfolders) is shown in a grid with the screenshot of where you left it and a GB/GBC/GBA
+  badge, recently played first. Search, system filters and favourites. "Continue playing" at the top
+  resumes the last game exactly where you left it. Tap a game for its card: Play/Resume, "Start from
+  the in-game save", link options, favourite, remove from list, delete save data.
+  Add games > "Open one file" still opens a single ROM from anywhere (it is added to the list too).
 - Game screen with on-screen d-pad, A, B, Start, Select (L/R for GBA).
-- MENU button: move and resize the on-screen buttons (drag, pinch, or Smaller/Bigger; separate
+- REW, FF and MENU buttons on screen. MENU pauses and opens a sheet: Back to game, Save, Load,
+  Rewind, Screen, the save slots with screenshots, Controls, Cheats and Quit to library.
+- MENU > Controls: move and resize the on-screen buttons (drag, pinch, or Smaller/Bigger; separate
   portrait and landscape layouts), change their opacity, hide them while a controller is in use,
   and set up controller buttons (saved per controller). Analog sticks work as the d-pad.
 - Physical controllers and keyboards work out of the box (keyboard: arrows, Z/X, Enter, Backspace, A/S).
 - Battery saves are written to app storage when the game is paused or closed.
-- Save states: SAVE / LOAD open a list of 5 slots per game with the time each was saved.
+- Save states: 5 slots per game, each with a screenshot. In the menu, tap a slot, then Save or Load.
+  MENU > Controls > "Quick SAVE / LOAD buttons on screen" adds one-tap buttons for the current slot.
   On a keyboard, F2 / F4 quick-save and quick-load the current slot and 1-5 pick the slot.
-- Screen options (MENU > Screen options, saved): size (pixel perfect, fit, stretch), filter (sharp,
+- Screen options (MENU > Screen, saved): size (pixel perfect, fit, stretch), filter (sharp,
   smooth, LCD grid, scanlines), colour correction that mimics the real GBC/GBA screens, and five
   colour palettes for original Game Boy games. Changes show immediately behind the menu.
-- Link cable: long-press a game in the library and choose "Link with another game…".
-- Link with a friend's phone: on the same Wi-Fi, both long-press their game and choose
-  "Link with a friend's phone (Wi-Fi)…"; one picks Host, the other Join. Each phone keeps
+- Link cable: tap a game in the library and choose "Link on this phone".
+- Link with a friend's phone: on the same Wi-Fi, both tap their game and choose
+  "Link with a friend"; one picks Host, the other Join. Each phone keeps
   only its own game's save.
   Both games run side by side (stacked in portrait); tap a game to give it the controls and
   its sound. Linking the same game with itself gives player 2 its own separate save.
